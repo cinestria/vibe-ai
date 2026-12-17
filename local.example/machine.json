@@ -1,0 +1,33 @@
+{
+ "_why": "머신 묶음의 이름·주소 견본 — 실제 값은 저장소 밖 설정 자리 ~/.config/vibe-ai/machine.json 에 둔다(이 파일을 복사해 고친다). 그 파일이 없으면 이 견본을 쓴다. 읽는 곳: 앱 app/src/lib/server/machine.ts · 셸·파이썬 bin/lib/machine.py. 코드는 호스트를 역할 이름(gpu1 = 관문·그림·검색·검사 모델이 함께 도는 주 상자 · gpu2 … = Basalt 만 도는 다른 상자 · mac = 이 맥의 예비)으로만 부르고, 바깥 이름(ssh 별칭·관문 경로·유닛·예산 장부 이름·주소)은 여기서 읽는다.",
+ "state_dir": "~/.local/share/vibe-ai",
+ "_state_dir": "맥 쪽 호스트 도구(hosts/mac-relay · mac-wg · mac-guard · mac-llm)의 상태 폴더 — 키·pid·로그·oMLX venv.",
+ "unit_prefix": "vibe",
+ "_unit_prefix": "관문 쪽 systemd 사용자 유닛 접두어 — <unit_prefix>-vibe-gate(관문) · <unit_prefix>-gate-fwd(gpu2 직결선 넘김).",
+ "hosts": {
+  "gpu1": {
+   "label": "gpu1",
+   "ssh": "gpu1",
+   "gate_route": "gpu1",
+   "sched": "gpu1",
+   "wg": "10.66.0.2",
+   "units": "vibe-gpu1"
+  },
+  "gpu2": {
+   "label": "gpu2",
+   "ssh": "gpu2",
+   "gate_route": "gpu2",
+   "sched": "gpu2",
+   "wg": "10.66.0.3",
+   "units": "vibe-gpu2",
+   "link": "192.168.50.2"
+  }
+ },
+ "_hosts": "label = 화면 이름 · ssh = ~/.ssh/config 별칭 · gate_route = 관문 경로 /<이름>/ (관문 GATE_HOSTS 의 이름) · sched = 예산 장부(sched_hosts)의 호스트 이름 · wg = WireGuard 주소 · units = 그 상자의 systemd 사용자 유닛 접두어(<units>-basalt · -image · -searxng) · link = gpu1 ↔ gpu2 직결선에서 gpu2 의 주소(관문이 gpu2 Basalt 로 갈 때).",
+ "wg": {
+  "mac": "10.66.0.1",
+  "port": 51820,
+  "iface": "wg-vibe"
+ },
+ "_wg": "맥 ↔ GPU 상자 WireGuard(hosts/mac-wg) — 맥 주소 · 맥이 받는 UDP 포트 · 인터페이스·키 파일 이름."
+}

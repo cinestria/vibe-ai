@@ -1,0 +1,37 @@
+{
+	"name": "vibe-ai-app",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-node": "^6.0.7",
+		"@sveltejs/kit": "^3.5.2",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/node": "^26.6.12",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"dependencies": {
+		"@xterm/addon-fit": "^0.11.0",
+		"@xterm/xterm": "^6.0.0",
+		"aws4fetch": "^1.0.20",
+		"katex": "^0.19.1",
+		"marked": "^18.4.1",
+		"mermaid": "^12.4.1",
+		"postgres": "^4.3.0"
+	}
+}

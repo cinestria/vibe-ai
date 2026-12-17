@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# gate-install — 모델 관문(gate/vibe-gate.mjs)을 gpu1 에 systemd 사용자 서비스 <unit_prefix>-vibe-gate 로 설치·갱신한다(멱등).
+#   관문 = 127.0.0.1:18450(ssh 터널용) · <gpu1 wg>:18450(WireGuard · 맥에서 바로). 토큰이 있어야 모델·검사 길이 열린다.
+#   윗단: gpu1 Basalt 127.0.0.1:8091 · gpu2 Basalt <gpu2 link>:18091(gpu2 직결선 → 아래 넘김 서비스) · 그림 서버 127.0.0.1:8093 ·
+#         검색(SearXNG) 127.0.0.1:8888 · Granite = gpu1 ollama. 웹 앱(llm-backend.ts)도 이 길로 간다(ssh 터널 대신).
+#
+# [WHY 2026-12-12] 사용자 «LLM 호출·검사를 앱으로 만들어 gpu1 에 띄우자». 맥에서 모델·검사로 가는 길을 관문 하나로 모은다.
+#   Basalt·그림·검색 서비스는 건드리지 않는다(재시작 없음) — 관문 유닛과 gpu2 넘김 유닛만 고친다.
+#   gpu2 Basalt 는 127.0.0.1 에만 묶여 있어 gpu1 이 못 닿는다 ⇒ gpu2 에 직결선 주소(<gpu2 link>)에서만 넘기는 socat 하나.
+#   이름·주소(ssh 별칭 · 관문 경로 · WireGuard · 직결선 · 유닛 접두어) = ~/.config/vibe-ai/machine.json(bin/lib/machine.py).
+#   토큰은 맥에서 만들어(없을 때) 양쪽에 둔다: 맥 ~/.config/vibe-ai/gate-token · gpu1 ~/.config/vibe-gate/token (둘 다 600).
+#   KillMode=process — 관문이 필요할 때 띄운 ollama 는 관문을 다시 띄워도 살아남는다.
+# 사용: hosts/gate-install
+set -euo pipefail
+[ $# -eq 0 ] || { echo "❌ 인자를 받지 않는다" >&2; exit 2; }
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TOK="${VIBE_AI_GATE_TOKEN_FILE:-$HOME/.config/vibe-ai/gate-token}"
+
+if [ ! -s "$TOK" ]; then
+	mkdir -p "$(dirname "$TOK")"
+	(umask 077; openssl rand -hex 32 >"$TOK")
+	echo "🔑 관문 토큰을 만들었다 — $TOK"
+fi
+chmod 600 "$TOK"
+eval "$(python3 -I "$ROOT/bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — ssh 별칭·주소·유닛 이름(M_*)
+G1="$M_gpu1_SSH"; G2="$M_gpu2_SSH"; P="$M_UNIT_PREFIX"
+: "${M_gpu2_LINK:?~/.config/vibe-ai/machine.json 에 hosts.gpu2.link(직결선 주소)가 없다}"
+
+echo "── gpu2: 직결선 넘김($M_gpu2_LINK:18091 → Basalt)"
+ssh "$G2" "P='$P' LINK='$M_gpu2_LINK' bash -s" <<'REMOTE'
+set -euo pipefail
+U=~/.config/systemd/user; mkdir -p "$U"
+cat >"$U/$P-gate-fwd.service" <<EOF
+[Unit]
+Description=vibe-gate 용 gpu2 Basalt 넘김 $LINK:18091 -> 127.0.0.1:8091 (정본 = vibe-ai hosts/gate-install)
+
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:18091,bind=$LINK,reuseaddr,fork TCP:127.0.0.1:8091
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable -q "$P-gate-fwd"
+systemctl --user restart "$P-gate-fwd"
+REMOTE
+
+echo "── gpu1: 관문"
+ssh "$G1" 'mkdir -p ~/vibe-gate ~/.config/vibe-gate && chmod 700 ~/.config/vibe-gate'
+scp -q "$ROOT/gate/vibe-gate.mjs" "$G1:vibe-gate/vibe-gate.mjs"
+ssh "$G1" 'umask 077; cat >~/.config/vibe-gate/token' <"$TOK"
+ssh "$G1" "P='$P' WG1='$M_gpu1_WG' LINK='$M_gpu2_LINK' R1='$M_gpu1_GATE_ROUTE' R2='$M_gpu2_GATE_ROUTE' bash -s" <<'REMOTE'
+set -euo pipefail
+U=~/.config/systemd/user; mkdir -p "$U"
+cat >"$U/$P-vibe-gate.service" <<EOF
+[Unit]
+Description=vibe-gate 모델 관문 :18450 (정본 = vibe-ai hosts/gate-install)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/vibe-gate
+ExecStart=/usr/bin/node %h/vibe-gate/vibe-gate.mjs
+Environment=GATE_LISTEN=127.0.0.1:18450,$WG1:18450
+Environment=GATE_HOSTS=$R1=http://127.0.0.1:8091,$R2=http://$LINK:18091,image=http://127.0.0.1:8093,searx=http://127.0.0.1:8888
+Environment=GATE_AUTO=$R1,$R2
+Environment=GATE_GUARD_URL=http://127.0.0.1:11434
+Environment="GATE_OLLAMA_CMD=OLLAMA_KEEP_ALIVE=5m OLLAMA_NUM_PARALLEL=2 OLLAMA_HOST=127.0.0.1:11434 exec %h/ollama-new/bin/ollama serve >>%h/ollama-serve.log 2>&1"
+Restart=always
+RestartSec=5
+KillMode=process
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable -q "$P-vibe-gate"
+systemctl --user restart "$P-vibe-gate"
+for _ in $(seq 30); do curl -sf -m 2 127.0.0.1:18450/health >/dev/null && break; sleep 0.5; done
+curl -sf -m 5 127.0.0.1:18450/health || { echo "❌ 관문이 안 떴다(journalctl --user -u $P-vibe-gate)" >&2; exit 1; }
+echo
+REMOTE
+if curl -sf -m 3 "http://$M_gpu1_WG:18450/health" >/dev/null 2>&1; then echo "✅ 맥 → 관문 WireGuard($M_gpu1_WG:18450)"; else echo "⚠ 맥에서 WireGuard 로 안 닿는다 — qwen-local 은 ssh 터널(127.0.0.1:18451)로 붙는다(hosts/mac-wg status)"; fi

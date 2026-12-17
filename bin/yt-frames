@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# yt-frames — 유튜브 영상의 화면을 그림으로 뽑는다(읽기 전용 · 그림은 HOST_CMD_OUT 폴더에 · 없으면 새 임시 폴더).
+#   bin/yt-frames <주소>              한눈에 보기 — 장면이 바뀌는 순간을 작은 칸으로 모은 그림 1~2장 + 칸별 시각 표
+#   bin/yt-frames <주소> 3:12 5:40 …  크게 보기 — 고른 시각(최대 8)의 화면을 원래 크기(긴 변 ≤1920 — 가로 1080p · 세로 쇼츠 1080×1920)로
+#   종료: 0 = 됨 · 2 = 인자가 틀림 · 1 = 실패
+# 실행 데몬이 샌드박스 밖에서 돌리는 host_commands 용(모델은 ```host-cmd 로 요청) — 본체와 까닭 = bin/lib/yt_frames.py.
+# 준비: uv tool install yt-dlp · brew install ffmpeg.
+set -euo pipefail
+exec python3 -I "$(cd "$(dirname "$0")" && pwd)/lib/yt_frames.py" "$@"

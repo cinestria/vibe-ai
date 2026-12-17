@@ -1,0 +1,11 @@
+.DS_Store
+__pycache__/
+.claude/worktrees/
+# [2026-12-12] 커밋하지 않는 로컬 설정 — 대상 설정(local/targets/) · 머신 설정(local/machine.json). 견본 = local.example/
+/local/
+# 노트(결정·사고의 서사)와 그것을 접은 장(digest/)은 로컬 전용 — 특정 대상·머신 이야기가 섞인다. 위키 본문과 두 폴더의 README 만 커밋한다.
+/docs/wiki/notes/*
+!/docs/wiki/notes/README.md
+/docs/wiki/digest/*
+!/docs/wiki/digest/README.md
+scripts/bench/qwen-effort/qcode_tests.json

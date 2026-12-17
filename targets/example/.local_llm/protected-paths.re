@@ -1,0 +1,1 @@
+^(CLAUDE\.md$|\.claude/|\.local_llm/|\.githooks/|bin/|gate/|guard/|relay/|hosts/|targets/|local/|local\.example/|app/src/lib/server/(local-agent|agentd|target|host-budget|llm-backend|gpu-models|mac-models|machine)|app/src/(hooks\.server|env)\.ts|app/src/routes/api/agent/|app/(package(-lock)?\.json|vite\.config\.ts|tsconfig\.json))

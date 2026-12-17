@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# vibe-ai-agentd — 실행 데몬(모델 턴 · 승인 · 백그라운드 · 터미널 · 검사·병합)을 웹 앱과 따로 띄운다.
+#
+#   bin/vibe-ai-agentd start             떼어 띄운다(이미 떠 있으면 그대로) · 고정 판이 없으면 main 으로 먼저 만든다
+#   bin/vibe-ai-agentd stop              데몬만 끈다 — 도는 모델 턴은 살아 있다(다시 띄우면 이어 붙는다)
+#   bin/vibe-ai-agentd restart           stop + start
+#   bin/vibe-ai-agentd status            떠 있나 · pid · 주소 · 도는 판
+#   bin/vibe-ai-agentd upgrade [커밋]    도는 판을 올린다(기본 = 이 저장소의 main) — 떠 있으면 다시 띄운다
+#   bin/vibe-ai-agentd rollback          직전 판으로 되돌린다
+#   bin/vibe-ai-agentd version           도는 판 · 직전 판 · main 과의 차이
+#   bin/vibe-ai-agentd run               이 터미널에서 띄운다(launchd 등이 쓸 때)
+#   bin/vibe-ai-agentd url               «대상이름=주소» 한 줄(주소만 쓰려면 = 뒤)
+#   bin/vibe-ai-agentd -t <이름> <명령>  옛 «대상마다 데몬» 때 띄운 데몬 다루기(stop · status · version · url · 옛 판이면 start) — 아래 [WHY 2026-12-12]
+#
+# [WHY 2026-12-11] 사용자 «studio 프론트엔드와 ai 동작하는 서버를 따로» — 같은 앱(app/)을 VIBE_AI_ROLE=agentd 로 127.0.0.1:5190 에 띄운다.
+#   웹 앱(5180)은 VIBE_AI_AGENTD_URL 로 /api/agent/* 를 여기에 넘긴다(app/src/lib/server/agentd.ts).
+#   턴 자체는 떼어 띄운다(local-agent-turn.ts) ⇒ 이 데몬을 다시 띄워도 턴은 산다. 포트 = VIBE_AI_AGENTD_PORT(기본 5190).
+# [WHY 2026-12-11] 사용자 «vibe-ai 도 Qwen 으로 고치고 싶다 — 자기 자신이라 꺼림칙» — 데몬은 이 체크아웃이 아니라
+#   «고정 판»($VIBE_AI_DATA/tool/<커밋> · git archive 사본)에서 돈다. 실행기·검사기·중계·샌드박스 규칙·대상 정책(상대 경로면)도 그 판의 것.
+#   ⇒ 모델의 변경이 main 에 병합돼도 도는 데몬은 그대로이고, 판 올리기(upgrade)·되돌리기(rollback)는 사람이 한다 — 사람이 그 대화에서
+#   분명히 시키면 사람이 띄운 Claude 세션이 대신 돌릴 수 있다(2026-12-17 · CLAUDE.md). 모델(Qwen)은 이 스크립트에 닿지 못한다.
+#   고정 판 폴더는 모델 샌드박스의 쓰기 범위 밖이다(bin/qwen-local-sandbox — 실행 폴더·임시·캐시만 쓰기).
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# [WHY 2026-12-12] 데몬은 하나 — 사용자 «프로젝트가 늘어나면 데몬이 계속 늘어나게 되는데 부담 · 하나로 합칠 수 없나».
+#   예전(12-11)엔 대상마다 데몬 하나(-t <이름> · 포트·데이터 폴더·고정 판이 따로)였다. 이제 이 데몬 하나가 app/.env(기본 대상)와
+#   app/.env.<이름>(더한 대상)을 모두 맡는다(app/src/lib/server/target.ts 대상 등록부 — 실행마다 대상을 고른다 · 데이터 폴더는 대상마다 그대로).
+#   자기 수정(vibe-ai 대상)의 안전은 프로세스 나누기가 아니라 «고정 판»이 지킨다 — 아래 [WHY 2026-12-11].
+#   ONE_DAEMON=1 은 «이 판은 여러 대상을 맡는다»는 표식이다 — start 가 띄울 판에 이 줄이 있을 때만 옛 대상별 데몬을 끄고 넘겨받는다
+#   (되돌리기로 옛 판을 띄울 때는 건드리지 않는다).
+ONE_DAEMON=1
+
+# -t <이름> = app/.env.<이름>(커밋하지 않는 파일)의 값을 셸 값처럼 싣는다(셸이 이미 준 값이 이긴다) — 옛 대상별 데몬을 다룰 때만.
+if [ "${1:-}" = "-t" ]; then
+	_pf="$(cd "$(dirname "$0")/.." && pwd)/app/.env.${2:?'-t 뒤에 대상 이름'}"
+	[ -f "$_pf" ] || { echo "❌ 대상 설정 파일이 없다: $_pf" >&2; exit 1; }
+	while IFS= read -r _l || [ -n "$_l" ]; do
+		case "$_l" in '' | \#*) continue ;; esac
+		_k="${_l%%=*}"; _v="${_l#*=}"; _v="${_v%\"}"; _v="${_v#\"}"
+		[[ "$_k" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
+		[ -n "${!_k+x}" ] || export "$_k=$_v"
+	done <"$_pf"
+	export VIBE_AI_PROFILE="$2"
+	shift 2
+	case "${1:-status}" in
+		stop | status | version | url | start | restart | run) ;;
+		*) echo "❌ 대상별 데몬은 없어졌다 — 데몬 하나가 모든 대상을 맡는다. 판 올리기·되돌리기는 -t 없이: bin/vibe-ai-agentd $1" >&2; exit 2 ;;
+	esac
+fi
+
+# 고정 판으로 넘길 때 «셸이 준 값»만 그대로 넘기고 app/.env 에서 온 상대 경로는 그 판 기준으로 다시 풀게 — target.sh 가 덮기 전 값을 남긴다.
+_orig=()
+for k in VIBE_AI_TARGET VIBE_AI_TARGET_CONFIG VIBE_AI_DATA; do
+	if [ -n "${!k+x}" ]; then _orig+=("$k=${!k}"); fi
+done
+source "$(dirname "$0")/lib/target.sh"
+
+PORT="${VIBE_AI_AGENTD_PORT:-5190}"
+URL="http://127.0.0.1:$PORT"
+DIR="$VIBE_AI_DATA/agentd"
+LOG="$DIR/log"
+PIDF="$DIR/pid"
+TOOL="$VIBE_AI_DATA/tool"
+mkdir -p "$DIR" "$TOOL" && chmod 700 "$DIR"
+
+PINNED="$VIBE_AI_HOME/.vibe-ai-pinned" # 고정 판 안에서 돌 때만 있다(sha=… · source=…)
+if [ -f "$PINNED" ]; then
+	SRC="$(sed -n 's/^source=//p' "$PINNED")"
+else
+	SRC="$VIBE_AI_HOME"
+fi
+
+up() { curl -s -o /dev/null --max-time 2 "$URL/api/agent/runs"; }
+listener() { lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1; }
+cur_sha() { [ -L "$TOOL/current" ] && basename "$(readlink "$TOOL/current")" || true; }
+prev_sha() { cat "$TOOL/previous" 2>/dev/null || true; }
+subject() { git -C "$SRC" log -1 --format='%h %<(60,trunc)%s' "$1" 2>/dev/null | sed 's/ *$//' || echo "$1"; }
+
+run() {
+	# 소스 체크아웃에서 불렸고 고정 판이 있으면 그 판의 스크립트로 넘긴다(실제 경로로 — current 를 바꿔도 도는 데몬의 경로는 안 바뀐다).
+	if [ ! -f "$PINNED" ] && [ -L "$TOOL/current" ]; then
+		local real
+		real="$(cd "$TOOL/current" && pwd -P)"
+		exec env -u VIBE_AI_HOME -u VIBE_AI_TARGET -u VIBE_AI_TARGET_CONFIG -u VIBE_AI_DATA ${_orig[@]+"${_orig[@]}"} "$real/bin/vibe-ai-agentd" run
+	fi
+	[ -f "$PINNED" ] || echo "⚠️  고정 판이 없다 — 소스 체크아웃($VIBE_AI_HOME)에서 띄운다(bin/vibe-ai-agentd upgrade 로 고정)"
+	cd "$VIBE_AI_HOME/app"
+	[ -d node_modules ] || npm install
+	echo $$ >"$PIDF"
+	echo "▶ 판 $(sed -n 's/^sha=//p' "$PINNED" 2>/dev/null || echo '소스') · 도구 $VIBE_AI_HOME"
+	VIBE_AI_ROLE=agentd exec node node_modules/vite/bin/vite.js dev --host 127.0.0.1 --port "$PORT" --strictPort
+}
+
+# 띄울 판의 스크립트 — 고정 판 안에서 돌면 자기 자신, 아니면 current 가 가리키는 판의 것.
+runner() { if [ -f "$PINNED" ]; then echo "$0"; else echo "$TOOL/current/bin/vibe-ai-agentd"; fi; }
+one_daemon() { grep -q '^ONE_DAEMON=1' "$(runner)" 2>/dev/null; }
+
+# [WHY 2026-12-12] 옛 «대상마다 데몬» 때 띄운 데몬(app/.env.<이름> 의 VIBE_AI_AGENTD_PORT 에 떠 있는 것)을 끈다 — 이 데몬이 그 대상을 넘겨받는다.
+#   도는 모델 턴은 떼어 띄운 것이라 살아 있고, 이 데몬이 뜨면서 다시 붙는다(실행 주인 표시가 죽은 pid 면 넘겨받는다 — local-agent.ts foreignOwner).
+#   끄는 것은 «그 포트에서 듣는 vite 실행 데몬»뿐이다(명령줄로 확인). 끈 것이 있으면 0, 없으면 1.
+legacy_stop() {
+	local pf n port p any=1
+	for pf in "${VIBE_AI_PROFILE_DIR:-$SRC/app}"/.env.*; do # 대상 파일 자리 = 앱의 대상 등록부와 같은 곳(target.ts profileDir)
+		n="${pf##*/.env.}"
+		case "$n" in example | local | development | production | test | '*') continue ;; esac
+		port="$(sed -n 's/^VIBE_AI_AGENTD_PORT=//p' "$pf" | tr -d '" ' | head -1)"
+		[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" != "$PORT" ] || continue
+		p="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -1)"
+		[ -n "$p" ] || continue
+		ps -o command= -p "$p" | grep -q "vite.js dev --host 127.0.0.1 --port $port" || continue
+		kill "$p"
+		for _ in $(seq 20); do kill -0 "$p" 2>/dev/null || break; sleep 0.5; done
+		kill -0 "$p" 2>/dev/null && kill -9 "$p"
+		echo "⏹ 옛 대상별 데몬을 껐다($n · 포트 $port · pid $p) — 이 데몬이 그 대상을 넘겨받는다(도는 턴은 이어 붙는다)"
+		any=0
+	done
+	return $any
+}
+
+start() {
+	if [ -n "${VIBE_AI_PROFILE:-}" ]; then
+		# -t <이름> start = 옛 판(대상 하나만 맡는 판)으로 고정돼 있을 때만 — 되돌린 뒤 옛 구성을 되살릴 길.
+		if [ ! -L "$TOOL/current" ] || one_daemon; then
+			echo "❌ 대상별 데몬은 없어졌다 — 데몬 하나가 app/.env.<이름> 대상을 모두 맡는다(bin/vibe-ai-agentd start)" >&2
+			return 2
+		fi
+	elif [ -f "$PINNED" ] || [ -L "$TOOL/current" ]; then
+		# 여러 대상을 맡는 판을 띄운다 ⇒ 옛 대상별 데몬을 끄고, 이미 떠 있는 이 데몬은 다시 띄워 그 대상의 도는 턴에 붙게 한다.
+		if one_daemon && legacy_stop && up; then stop; fi
+	fi
+	if up; then echo "✅ 실행 데몬이 이미 떠 있다 — $URL (pid $(listener) · 판 $(cur_sha | cut -c1-9))"; return 0; fi
+	if [ -n "$(listener)" ]; then echo "❌ 포트 $PORT 를 다른 것이 쓴다(pid $(listener))" >&2; return 1; fi
+	if [ ! -f "$PINNED" ] && [ ! -L "$TOOL/current" ]; then
+		echo "📌 고정 판이 아직 없다 — main 으로 먼저 만든다"
+		pin main
+		if one_daemon; then legacy_stop || true; fi
+	fi
+	echo "--- $(date '+%F %T') start" >>"$LOG"
+	# 새 세션(setsid)으로 — 띄운 터미널 창을 닫아도(SIGHUP) 데몬은 산다. macOS 엔 setsid 명령이 없어 python 으로.
+	# 자식에게는 «처음 받은 환경» 그대로 — 이 프로세스의 target.sh 가 소스 체크아웃 기준으로 푼 절대 경로를 넘기면, 고정 판의 run 이
+	#   app/.env 의 상대 경로(정책 폴더 등)를 판 기준으로 다시 풀지 못한다(실측 12-12: 두 데몬 모두 정책을 소스 체크아웃에서 읽고 있었다).
+	nohup python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+		env -u VIBE_AI_HOME -u VIBE_AI_TARGET -u VIBE_AI_TARGET_CONFIG -u VIBE_AI_DATA ${_orig[@]+"${_orig[@]}"} "$0" run >>"$LOG" 2>&1 </dev/null &
+	for _ in $(seq 90); do
+		if up; then echo "✅ 실행 데몬 — $URL (pid $(listener) · 판 $(cur_sha | cut -c1-9) · 기록 $LOG)"; return 0; fi
+		sleep 1
+	done
+	echo "❌ 90초 안에 안 떴다 — $LOG 를 보시오" >&2
+	tail -20 "$LOG" >&2
+	return 1
+}
+
+stop() {
+	local p
+	p="$(listener)"
+	if [ -z "$p" ] && [ -f "$PIDF" ]; then p="$(cat "$PIDF")"; fi
+	if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then echo "· 실행 데몬이 떠 있지 않다"; rm -f "$PIDF"; return 0; fi
+	kill "$p"
+	for _ in $(seq 20); do kill -0 "$p" 2>/dev/null || break; sleep 0.5; done
+	kill -0 "$p" 2>/dev/null && kill -9 "$p"
+	rm -f "$PIDF"
+	echo "⏹ 실행 데몬을 껐다(pid $p) — 도는 모델 턴은 그대로다(다시 띄우면 이어 붙는다)"
+}
+
+# 설정 얼리기 — 소스 체크아웃의 설정 자리(bin/lib/machine.py dirs 의 첫 존재 폴더) → <판>/local. 판과 똑같게(--delete).
+#   싣는 것 = machine.json · targets/ 뿐 — 같은 폴더의 비밀(관문 토큰 gate-token)·.git 은 판 폴더로 복사하지 않는다.
+CFG_FILTER=(--include /machine.json --include '/targets/***' --exclude '*')
+cfg_src() {
+	local d
+	while IFS= read -r d; do [ -n "$d" ] && [ -d "$d" ] && { printf '%s' "$d"; return 0; }; done < <(python3 -I "$SRC/bin/lib/machine.py" dirs)
+	return 1
+}
+freeze_cfg() {
+	local cfg
+	if cfg="$(cfg_src)"; then
+		rsync -a --delete "${CFG_FILTER[@]}" "$cfg/" "$1/local/"
+		echo "🧊 설정을 판에 얼렸다: $cfg → <판>/local"
+	else
+		echo "⚠ 설정 자리(~/.config/vibe-ai)가 없다 — 견본(local.example)으로 돈다" >&2
+	fi
+}
+
+# 고정 판 만들기 — $TOOL/<sha>: git archive 사본 + app/.env(소스의 것을 가리킴) + node_modules(잠금 파일이 같으면 APFS 클론, 다르면 npm ci).
+build() {
+	local sha="$1" dst="$TOOL/$1" tmp="$TOOL/.new-$1"
+	[ -d "$dst" ] && return 0
+	rm -rf "$tmp" && mkdir -p "$tmp"
+	git -C "$SRC" archive "$sha" | tar -x -C "$tmp"
+	[ -f "$SRC/app/.env" ] && ln -s "$SRC/app/.env" "$tmp/app/.env"
+	# [WHY 2026-12-12] 사용자 «대상 저장소 · 머신 관련은 로컬 파일로 빼서» — 대상 설정(local/targets/)·머신 설정(local/machine.json)은
+	#   커밋하지 않는 local/ 에 있어 git archive 에 안 실린다. 판을 만들 때 «그때의 사본»을 같이 얼린다 — 정책이 판과 함께 고정되는
+	#   성질(모델이 무엇을 고쳐도 사람이 판을 올리기 전엔 효력이 없다)을 그대로 지킨다. 설정을 고치면 판을 올려야 데몬에 반영된다.
+	# [WHY 2026-12-13] 사용자 «local 폴더 말고 사용자 폴더에» — 원본 = 소스 체크아웃의 설정 자리(bin/lib/machine.py dirs 의 첫 존재 폴더:
+	#   VIBE_AI_CONFIG → 옛 $SRC/local → ~/.config/vibe-ai). 얼린 자리는 그대로 <판>/local — 판 안의 읽기는 그것만 본다(.vibe-ai-pinned).
+	freeze_cfg "$tmp"
+	if [ -d "$SRC/app/node_modules" ] && cmp -s "$SRC/app/package-lock.json" "$tmp/app/package-lock.json"; then
+		cp -cR "$SRC/app/node_modules" "$tmp/app/node_modules"
+		rm -rf "$tmp/app/node_modules/.vite" "$tmp/app/node_modules/.vite-agentd"
+	else
+		echo "📦 의존성이 main 체크아웃과 달라 새로 설치한다(npm ci)…"
+		(cd "$tmp/app" && npm ci --no-audit --no-fund >/dev/null)
+	fi
+	printf 'sha=%s\nsource=%s\nat=%s\n' "$sha" "$SRC" "$(date '+%F %T')" >"$tmp/.vibe-ai-pinned"
+	mv "$tmp" "$dst"
+}
+
+# 판 바꾸기(데몬은 건드리지 않는다) — 직전 판을 기억하고, 판 폴더는 지금·직전·최근 2개만 남긴다.
+pin() {
+	local sha old
+	sha="$(git -C "$SRC" rev-parse --verify "${1:-main}^{commit}")" || { echo "❌ 커밋을 모른다: ${1:-main}" >&2; return 1; }
+	old="$(cur_sha)"
+	if [ "$old" = "$sha" ]; then
+		# [WHY 2026-12-13] 설정이 사용자 폴더로 가 코드와 따로 바뀐다 — 같은 판이어도 설정이 다르면 다시 얼린다(그래야 upgrade 한 번으로 반영된다).
+		local cfg
+		if cfg="$(cfg_src)" && [ -n "$(rsync -ain --delete "${CFG_FILTER[@]}" "$cfg/" "$TOOL/$sha/local/" 2>/dev/null)" ]; then
+			freeze_cfg "$TOOL/$sha"
+			echo "📌 판은 그대로 — 설정만 다시 얼렸다 · $(subject "$sha")"
+		else
+			echo "· 이미 이 판이다 — $(subject "$sha")"
+		fi
+		return 0
+	fi
+	build "$sha"
+	[ -n "$old" ] && echo "$old" >"$TOOL/previous"
+	ln -sfn "$sha" "$TOOL/current"
+	echo "📌 판 $(subject "$sha")${old:+  (직전 $(subject "$old"))}"
+	# [WHY 2026-12-12] 연속 실행 실측 — 하루에 판을 여러 번 올리자 «최근 4개» 밖으로 밀린 판(df9c73b)이 지워졌다. 그 판에서 시작한
+	#   세션은 대화 기록의 중계 경로(tool/<그 판>/bin/remote-op-agent)를 계속 불러 확정 허용을 못 타고 검사 모델 거부로 떨어졌다
+	#   (도는 턴이라면 검사 훅 자체가 사라진다). 이제 지우지 않는 판 = 지금 · 직전 · 최근 4개 · 3일 안에 만든 판 · 도는 프로세스가 가리키는 판.
+	local keep=("$sha" "$old") busy
+	busy="$(ps -axww -o command= 2>/dev/null | grep -oE "$TOOL/[0-9a-f]{40}" | sort -u | sed 's#.*/##' || true)"
+	for d in $(ls -t "$TOOL" | grep -E '^[0-9a-f]{40}$' | tail -n +5); do
+		[[ " ${keep[*]} " == *" $d "* ]] && continue
+		grep -qx "$d" <<<"$busy" && continue
+		[ -n "$(find "$TOOL/$d/.vibe-ai-pinned" -mtime -3 2>/dev/null)" ] && continue
+		rm -rf "${TOOL:?}/$d"
+	done
+}
+
+switch_and_restart() {
+	local was_up=0
+	up && was_up=1
+	pin "$1"
+	if [ "$was_up" = 1 ]; then stop && start; else echo "· 데몬이 꺼져 있다 — 다음 start 때 이 판으로 뜬다"; fi
+}
+
+need_source() {
+	[ ! -f "$PINNED" ] || { echo "❌ 판 올리기·되돌리기는 소스 체크아웃($SRC)의 bin/vibe-ai-agentd 로 한다" >&2; exit 2; }
+}
+
+version() {
+	local c p m
+	c="$(cur_sha)"
+	p="$(prev_sha)"
+	m="$(git -C "$SRC" rev-parse main 2>/dev/null || true)"
+	if [ -n "$c" ]; then echo "도는 판  : $(subject "$c")"; else echo "도는 판  : 없음(소스 체크아웃에서 돈다)"; fi
+	if [ -n "$p" ]; then echo "직전 판  : $(subject "$p")"; else echo "직전 판  : 없음"; fi
+	if [ -n "$c" ] && [ -n "$m" ] && [ "$c" != "$m" ]; then
+		echo "main     : $(subject "$m") — 도는 판보다 $(git -C "$SRC" rev-list --count "$c..$m") 커밋 앞섬(bin/vibe-ai-agentd upgrade)"
+	fi
+}
+
+case "${1:-status}" in
+	run) run ;;
+	start) start ;;
+	stop) stop ;;
+	restart) stop && start ;;
+	upgrade) need_source; switch_and_restart "${2:-main}" ;;
+	rollback)
+		need_source
+		p="$(prev_sha)"
+		[ -n "$p" ] && [ -d "$TOOL/$p" ] || { echo "❌ 되돌릴 직전 판이 없다" >&2; exit 1; }
+		switch_and_restart "$p"
+		;;
+	version) version ;;
+	url) echo "$VA_NAME=$URL" ;; # «대상이름=주소» — bin/run-vibe-ai-web.command 가 주소(= 뒤)를 VIBE_AI_AGENTD_URL 로 준다
+	status)
+		if up; then echo "✅ 떠 있다 — $URL (pid $(listener) · 기록 $LOG)"; else echo "· 떠 있지 않다 — bin/vibe-ai-agentd start"; fi
+		version
+		up
+		;;
+	*) sed -n '2,11p' "$0" >&2; exit 2 ;;
+esac

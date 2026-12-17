@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# gpu1-services-install — gpu1 의 스튜디오용 로컬 서비스 셋을 systemd 사용자 서비스로 설치·갱신하고 (다시) 띄운다.
+#   <units>-basalt  = Basalt(Qwen4-35B-A3B NVFP4) 127.0.0.1:8091 — gpu1 LLM · 이미지 번역
+#   <units>-image   = 그림 서버(~/qwen-image/server.py ← hosts/image-sync) 127.0.0.1:8093 — 이미지 생성(Qwen-Image · MiniMax-H3 ·
+#                     Ming — 메모리가 되면 여럿을 같이 올림, Ming 은 자식 일꾼 :8094) · 글자 지우기
+#   <units>-searxng = SearXNG 127.0.0.1:8888 — gpu1 LLM 의 web_search 도구
+#   <units> · ssh 별칭 = ~/.config/vibe-ai/machine.json hosts.gpu1(bin/lib/machine.py).
+#
+# [WHY 2026-12-09] 사용자 «웹에 올리고 싶다 → gpu1 기능부터 되게». 전에는 서비스가 꺼져 있으면 맥 스튜디오가 ssh 로 띄웠다.
+#   웹 배포본은 ssh 를 못 쓰므로 서비스가 «늘 떠 있어야» 한다 ⇒ systemd(Restart=always · 재부팅 뒤 자동 기동).
+#   메모리는 그대로 아낀다: Basalt `--lazy --idle-unload 300` · Qwen-Image 유휴 5분 내림(서버 자체) — 떠 있는 건 API 껍데기뿐이고
+#   무거운 가중치는 쓸 때만 올라간다(같은 호스트의 배치 잡과 메모리를 나눠 쓴다).
+#   셋 다 127.0.0.1 에만 연다 — 밖에서 닿는 길은 cloudflared(Cloudflare Access 서비스 토큰 정책 뒤) 하나뿐이다.
+#   Basalt 인자의 정본 = hosts/lib/basalt-args.sh(gpu2 의 hosts/gpu2-llm-install 과 같은 값 · 스튜디오는 `systemctl --user start` 만 부른다).
+#   설치 때 이미 손으로 띄운 프로세스(옛 방식)가 포트를 쥐고 있으면 그 pid 를 `ss` 로 찾아 내린다(pkill -f 는 이 ssh 명령줄 자신에 걸린다).
+# 사용: hosts/gpu1-services-install   (멱등 — 다시 돌리면 유닛을 갱신하고 재시작한다)
+set -euo pipefail
+[ $# -eq 0 ] || { echo "❌ 인자를 받지 않는다" >&2; exit 2; }
+. "$(dirname "$0")/lib/basalt-args.sh"
+eval "$(python3 -I "$(dirname "$0")/../bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — ssh 별칭·유닛 이름(M_*)
+
+ssh "$M_gpu1_SSH" "UNITS='$M_gpu1_UNITS' BASALT_VERSION_DIR='$BASALT_VERSION_DIR' BASALT_PACK='$BASALT_PACK' BASALT_ARGS='$BASALT_ARGS' bash -s" <<'REMOTE'
+set -euo pipefail
+[ "$(loginctl show-user "$USER" -p Linger --value)" = yes ] || { echo "❌ Linger=no — 로그아웃 때 서비스가 내려간다(sudo loginctl enable-linger $USER)" >&2; exit 1; }
+U=~/.config/systemd/user
+mkdir -p "$U"
+BASALT_DIR=$HOME/$BASALT_VERSION_DIR
+VD=$BASALT_DIR
+# [WHY 2026-12-09] 릴리스 묶음엔 파이썬 환경이 없다 — 없으면 서버는 뜨고 첫 요청에서 죽는다(0.7.2 실측). 호스트마다 만든다(경로가 박히므로 복사 금지).
+# [WHY 2026-12-16] 0.8.0 은 requirements.txt 를 없애고 pyproject.toml(판을 정확히 고정) + uv.lock 으로 바꿨다 — 호스트엔 uv 가 없다 ⇒
+#   pyproject 의 [project].dependencies 를 pip 로 깐다(0.7.x 는 requirements.txt 그대로). 0.8 의 `basalt doctor` 가 uv.lock 과 맞는지 확인해 준다.
+[ -x "$VD/.venv/bin/python" ] || { python3 -m venv "$VD/.venv" && if [ -f "$VD/requirements.txt" ]; then "$VD/.venv/bin/pip" install -q -r "$VD/requirements.txt"; else "$VD/.venv/bin/pip" install -q $("$VD/.venv/bin/python" -c 'import sys, tomllib; print(" ".join(tomllib.load(open(sys.argv[1], "rb"))["project"]["dependencies"]))' "$VD/pyproject.toml"); fi; }
+for f in "$BASALT_DIR/bin/basalt" "$HOME/$BASALT_PACK" "$HOME/qwen-image/server.py" "$HOME/qwen-image-venv/bin/python" "$HOME/searxng-venv/bin/python" "$HOME/searxng-settings.yml"; do
+  [ -e "$f" ] || { echo "❌ 없음: $f" >&2; exit 1; }
+done
+
+unit() { # name description workdir execstart [env]
+  cat > "$U/$1.service" <<EOF
+[Unit]
+Description=$2 (vibe-ai 용 · 정본 = vibe-ai hosts/gpu1-services-install)
+
+[Service]
+WorkingDirectory=$3
+ExecStart=$4
+${5:+Environment=$5}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+}
+unit "$UNITS-basalt"  "Basalt Qwen4 127.0.0.1:8091" "$BASALT_DIR" "$BASALT_DIR/bin/basalt serve $HOME/$BASALT_PACK $BASALT_ARGS"
+unit "$UNITS-image"   "image models 127.0.0.1:8093"  "$HOME/qwen-image" "$HOME/qwen-image-venv/bin/python server.py"
+unit "$UNITS-searxng" "SearXNG 127.0.0.1:8888"     "$HOME/searxng" "$HOME/searxng-venv/bin/python -m searx.webapp" "SEARXNG_SETTINGS_PATH=$HOME/searxng-settings.yml"
+systemctl --user daemon-reload
+
+# 옛 방식(손으로 띄운) 프로세스가 포트를 쥐고 있으면 내린다 — systemd 가 띄운 것이면 restart 가 처리한다.
+for pair in 8091:$UNITS-basalt 8093:$UNITS-image 8888:$UNITS-searxng; do
+  port=${pair%%:*}; name=${pair#*:}
+  main=$(systemctl --user show -p MainPID --value "$name" 2>/dev/null || echo 0)
+  for pid in $(ss -ltnpH "sport = :$port" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+    [ "$pid" = "$main" ] && continue
+    echo "↻ :$port 옛 프로세스 $pid 내림"; kill "$pid"
+    for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  done
+  systemctl --user enable -q "$name"
+  systemctl --user restart "$name"
+done
+
+ok=1
+for pair in 8091:/health 8093:/health 8888:/healthz; do
+  port=${pair%%:*}; path=${pair#*:}
+  for _ in $(seq 60); do curl -sf -m 3 "127.0.0.1:$port$path" >/dev/null && break; sleep 1; done
+  if curl -sf -m 3 "127.0.0.1:$port$path" >/dev/null; then echo "✔ :$port 응답"; else echo "❌ :$port 응답 없음" >&2; ok=0; fi
+done
+systemctl --user --no-pager list-units "$UNITS-*" | head -5
+[ "$ok" = 1 ]
+REMOTE

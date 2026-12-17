@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# yt-transcript — 유튜브 영상 하나의 제목 · 설명 · 챕터 · 자막(대본)을 글자로 찍는다(읽기 전용 · 아무것도 쓰지 않는다).
+#   bin/yt-transcript <유튜브 주소 또는 영상 ID>
+#   종료: 0 = 대본까지 · 3 = 자막 없음(제목 · 설명만) · 2 = 유튜브 주소가 아님 · 1 = 실패
+# 실행 데몬이 샌드박스 밖에서 돌리는 host_commands 용(모델은 ```host-cmd 로 요청) — 본체와 까닭 = bin/lib/yt_transcript.py.
+# 준비: uv tool install yt-dlp(유튜브가 바뀌어 막히면 uv tool upgrade yt-dlp).
+set -euo pipefail
+exec python3 -I "$(cd "$(dirname "$0")" && pwd)/lib/yt_transcript.py" "$@"

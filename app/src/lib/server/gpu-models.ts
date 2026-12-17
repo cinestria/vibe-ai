@@ -1,0 +1,74 @@
+// [WHY 2026-12-09] 사용자 «gpu2에도 AI 모델 추가해줘» — 머신 상태 gpu2 카드의 «AI 모델» 칸.
+//   gpu1 칸은 그림 서버(`hosts/image/qwen-image-server.py` /models/*)가 같은 박스 localhost 로 모아 주지만, gpu2 에는 Basalt
+//   (유닛 `<hosts.gpu2.units>-basalt` · `hosts/gpu2-llm-install`)뿐이라 스튜디오 서버가 직접 모은다: 상태 = Basalt `/v1/status`(조회는 올리지 않는다),
+//   올라간 몫 = 잡 대기열이 잰 규약 밖 몫(gpu2 에서 GPU 를 쥔 잡 아닌 프로세스 = Basalt · host_budget 의 unmanaged_gb).
+//   🔴 올리기는 잡 대기열 예산 여유 ≥ LOAD_NEED_GB 일 때만 — gpu2 는 배치 잡 주력이라 여유 없이 올리면 잡이 OOM 으로 죽는다
+//   (스튜디오 LLM 배분기 `pickLlm` 과 같은 문턱). 예산을 못 읽으면 올리지 않는다.
+import { LOAD_NEED_GB, LlmUnavailable, forgetReachable, llmBaseOf, svcFetch } from './llm-backend';
+import { hostBudget } from './host-budget';
+import { hostLabel } from './machine';
+
+type Row = { id: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number };
+
+// [WHY 2026-12-11] vibe-ai — 예산 = 대상 설정 host_budget 어댑터(host-budget.ts). 예산을 두지 않는 대상이면 여유 무한·규약 밖 몫 모름.
+async function schedHost(host: 'gpu2' | 'gpu1') {
+	return (await hostBudget(host)) ?? { host, freeGb: Infinity, agentRoomGb: Infinity, limitGb: null, anonGb: null, unmanagedGb: null };
+}
+const schedGpu2 = () => schedHost('gpu2');
+
+/** 그 호스트에 Basalt 가 올라갈 자리(GB) = 잡 대기열 예산 − 실행 예약 − 규약 밖.
+ *  [WHY 2026-12-17] 에이전트 예약(host-budget.ts)은 모델 몫이라 빼지 않는다 — 예약이 꺼져 있으면 잡 여유와 같다. */
+export const schedFree = async (host: 'gpu2' | 'gpu1') => (await schedHost(host)).agentRoomGb;
+
+/** Basalt 를 손으로 올리기 전 관문 — 예산 여유 < LOAD_NEED_GB 면 사유를 담아 거절(gpu1 · gpu2 공용).
+ *  [WHY 2026-12-09] 사용자 «gpu1 에도 일단 넣어줘» — gpu1 의 올리기 버튼은 그림 서버가 Basalt `/load` 로 그대로 넘겨서
+ *  잡이 예산을 채운 상태에서 누르면 ~44GB 가 예산 밖으로 올라갔다. 예산을 못 읽으면 loadSched 가 던진다(= 올리지 않는다). */
+export async function assertLlmRoom(host: 'gpu2' | 'gpu1') {
+	const free = await schedFree(host);
+	if (free < LOAD_NEED_GB)
+		throw new LlmUnavailable(`${host} 잡 예산 여유 ${free.toFixed(1)}GB < ${LOAD_NEED_GB}GB — 올리면 잡이 메모리 부족으로 죽을 수 있다`);
+}
+
+export async function gpu2Models() {
+	const base = await llmBaseOf('llmGpu2');
+	const [st, h] = await Promise.all([
+		svcFetch(`${base}/v1/status`, { signal: AbortSignal.timeout(8_000) }).then(async (r) => {
+			if (!r.ok) throw new Error(`/v1/status → ${r.status}`);
+			return r.json();
+		}),
+		schedGpu2()
+	]);
+	const state: Row['state'] = st.loading ? 'loading' : st.loaded ? 'loaded' : 'unloaded';
+	const ram = st.machine?.ram ?? {};
+	return {
+		mem_available_gb: Math.max(0, (ram.total_gib ?? 0) - (ram.used_gib ?? 0)),
+		mem_total_gb: ram.total_gib ?? 0,
+		image_busy: false,
+		sched_free_gb: Number.isFinite(h.agentRoomGb) ? h.agentRoomGb : undefined,
+		models: [
+			{
+				id: 'basalt',
+				label: 'Qwen4 35B (Basalt)',
+				use: `채팅 · 로컬 에이전트 — 스튜디오가 ${hostLabel('gpu1')} · ${hostLabel('gpu2')} 에 나눠 보낸다 · 요청 오면 저절로 올라감(잡 예산 여유 ≥ ${LOAD_NEED_GB}GB 일 때만 새로 올린다)`,
+				state,
+				gb: state === 'loaded' ? (h.unmanagedGb ?? 0) : 0,
+				need_gb: LOAD_NEED_GB
+			} satisfies Row
+		]
+	};
+}
+
+export async function gpu2Control(action: 'load' | 'unload') {
+	if (action === 'load') await assertLlmRoom('gpu2');
+	const base = await llmBaseOf('llmGpu2');
+	const r = await svcFetch(`${base}/${action}`, {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: '{}',
+		signal: AbortSignal.timeout(action === 'load' ? 180_000 : 15_000)
+	});
+	const j = await r.json().catch(() => ({}));
+	forgetReachable('llm'); // 배분기의 상태 캐시를 비운다
+	if (!r.ok) throw new Error(`Basalt ${action} 실패(${r.status}): ${JSON.stringify(j).slice(0, 200)}`);
+	return j;
+}

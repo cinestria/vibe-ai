@@ -1,0 +1,182 @@
+{
+ "_why": "시험용 견본 대상 — 앱 시험(app/src/lib/server/*.test.ts)이 읽는 대상 어댑터 설정. 실제 대상 설정은 local/targets/ 에 둔다(커밋하지 않음). 검사 목록 · 배포 목록 · 시험 DB · 중계 · 호스트 예산 · 사이클 병합 · 스킬 · 프롬프트를 모두 한 번씩 쓴다. 가상의 다중 앱 저장소(apps/web · apps/admin · apps/core · apps/worker-a · apps/worker-b · apps/feed-hub · apps/watcher)를 가정한다.",
+ "name": "demo",
+ "main_branch": "main",
+ "worktree_name": "demo",
+ "node_modules": [
+  "node_modules",
+  "scripts/node_modules",
+  "apps/*/node_modules"
+ ],
+ "secrets": {
+  "_why": "읽기 거부에 더할 홈 아래 경로(기본 목록 = .ssh·.aws·.config/gh·.pgpass·.netrc·.docker·.kube·.claude.json·.claude/.credentials.json)",
+  "home_extra": [
+   ".config/job-sched"
+  ]
+ },
+ "skills": {
+  "_why": "스킬 접두어 = 대상 이름(`demo:<스킬>`).",
+  "dir": ".claude/skills",
+  "plugin": "demo"
+ },
+ "run_db": {
+  "_why": "런 전용 시험 DB — 실행마다 DB 하나. 대상 저장소 main 체크아웃의 bin/db-local 을 부른다(워크트리 사본은 모델이 고칠 수 있다). 스키마만 워크트리 것.",
+  "create": [
+   "bin/db-local",
+   "run-db",
+   "{name}"
+  ],
+  "drop": [
+   "bin/db-local",
+   "drop-db",
+   "{name}"
+  ],
+  "env": {
+   "DB_LOCAL_SCHEMA_DIR": "{wt}/db/schemas"
+  },
+  "url_re": "^postgresql://\\S+$",
+  "prompt": "로컬 시험 DB: 이 작업 전용 PostgreSQL(쓰기 가능 · 비워도 된다)이 환경변수 LOCAL_PG_URL 에 있다. PG 통합 시험은 그걸로 돈다. 시험 코드에 DB 주소를 새로 박지 말고 그 변수를 쓴다."
+ },
+ "relays": {
+  "db_read": {
+   "_why": "DB 읽기 중계 — 비밀값을 가진 중계가 샌드박스 밖에서 SQL 만 받는다.",
+   "broker": "scripts/src/db-ro-broker.mjs",
+   "prompt": "DB 읽기: `{home}/bin/db-ro-agent \"<SELECT 한 문장>\"` — 이 절대경로 그대로. 읽기 전용·60초·최대 500행. 스키마는 db/schemas/*.sql."
+  },
+  "remote_op": {
+   "_why": "원격 작업 중계의 동사 정의(gpu1·gpu2) — 중계 틀(relay/remote-op-broker.mjs)이 이 모듈을 싣는다.",
+   "core": "../remote-op-core.mjs",
+   "prompt": "원격(gpu1·gpu2) 작업: `{home}/bin/remote-op-agent <동사> …` — 이 절대경로 그대로. ssh 는 안 된다. 동사: jobs [host] · log <host> <tag> · result <tag> [host] · submit <host> <tag> · cancel <host> <id>(자기가 낸 잡만). 거부되면 규칙을 우회하지 말고 사람에게 보고한다.",
+   "bg_example": "예 — 원격 잡 #42 대기: `{home}/bin/agent-bg run --label wait-42 -- bash -c 'until {home}/bin/remote-op-agent jobs gpu1 | grep -qE \"42 .*(done|failed|cancelled|lost)\"; do sleep 30; done'`"
+  }
+ },
+ "host_budget": {
+  "_why": "LLM 호스트 고르기·모델 카드의 메모리 예산 — 잡 스케줄러 DB 의 예산 장부(대상 저장소 .env 의 DATABASE_URL · 읽기만).",
+  "kind": "sched-db",
+  "env_file": ".env",
+  "url_key": "DATABASE_URL"
+ },
+ "auto_merge": {
+  "_why": "연속 실행 사이클 끝마다 «main 에 병합» 버튼과 같은 검사·병합을 서버가 돈다. hold_re(코어·워커·공용 모듈·상태·DB 스키마·배포·의존성·웹)나 울타리(settings.json control_plane_re)를 건드린 변경은 사람 검토(버튼). 연구 문서·독립 모듈·연구 스크립트만 자동.",
+  "on": true,
+  "hold_re": "^(apps/core/|apps/worker-a/|apps/worker-b/|apps/admin|modules/shared/|modules/common/|state/|db/schemas/|db/migrations/|bin/run-[^/]*live|bin/deploy|bin/predeploy|Dockerfile|\\.github/|Cargo\\.(toml|lock)$|package\\.json$|bun\\.lock$|apps/[^/]+/package\\.json$|apps/web/)"
+ },
+ "checks": [
+  {
+   "label": "웹 타입·시험",
+   "match": "^apps/web/",
+   "cmd": "cd apps/web && bunx svelte-kit sync && bunx svelte-check --threshold error && bunx vitest run"
+  },
+  {
+   "label": "admin 타입",
+   "match": "^apps/admin/",
+   "cmd": "cd apps/admin && bunx svelte-kit sync && bunx svelte-check --threshold error"
+  },
+  {
+   "label": "코어 단위 시험",
+   "match": "^apps/core/",
+   "cmd": "cd apps/core && cargo test -q --lib"
+  },
+  {
+   "label": "DB PG 시험(런 전용 DB)",
+   "match": "^apps/core/",
+   "when_any": "^apps/core/src/db/",
+   "needs": "pg",
+   "cmd": "cd apps/core && cargo test -q --lib -- --ignored --test-threads=1 db_store"
+  },
+  {
+   "label": "worker-a 시험",
+   "match": "^apps/worker-a/",
+   "cmd": "cd apps/worker-a && cargo test -q"
+  },
+  {
+   "label": "worker-b 시험",
+   "match": "^apps/worker-b/",
+   "cmd": "cd apps/worker-b && cargo test -q"
+  },
+  {
+   "label": "feed-hub 시험",
+   "match": "^apps/feed-hub/",
+   "cover": "^(?!.*\\.(ts|mts|js|mjs)$)",
+   "cmd": "cd apps/feed-hub && bun test"
+  },
+  {
+   "label": "watcher 시험",
+   "match": "^apps/watcher/",
+   "cover": "^(?!.*\\.(ts|mts|js|mjs)$)",
+   "cmd": "cd apps/watcher && bun test"
+  },
+  {
+   "label": "TS·JS 문법",
+   "match": "\\.(ts|mts|tsx|js|mjs)$",
+   "exclude": "^apps/(web|admin)/",
+   "live": true,
+   "cmd": "for f in {files}; do bun build --no-bundle \"$f\" >/dev/null || exit 1; done"
+  },
+  {
+   "label": "파이썬 문법",
+   "match": "\\.py$",
+   "live": true,
+   "cmd": "python3 -c 'import ast,sys;[ast.parse(open(f).read(),f) for f in sys.argv[1:]]' {files}"
+  },
+  {
+   "label": "셸 문법",
+   "match": "^bin/|\\.sh$",
+   "live": true,
+   "cmd": "for f in {files}; do if head -1 \"$f\" | grep -q bash; then bash -n \"$f\" || exit 1; fi; done"
+  },
+  {
+   "label": "노트 색인 최신",
+   "match": "^docs/wiki/notes/|^docs/wiki/digest/README\\.md$",
+   "cmd": "bin/build-notes-index --check"
+  },
+  {
+   "label": "에이전트 가이드 감사",
+   "match": "^AGENTS\\.md$",
+   "cmd": "bin/audit-agents-guide"
+  }
+ ],
+ "deploy": {
+  "_why": "배포 = «준비는 Qwen, 실행은 사람의 버튼». 허용 목록 밖의 스크립트·인자는 카드조차 만들지 않는다(자유 문자열 없음). 빠진 것의 예: deploy-svc-hub(박스 공사).",
+  "dir": "bin",
+  "pattern": "^deploy-[a-z0-9-]+$",
+  "example": "bin/deploy-svc-exec staging",
+  "targets": {
+   "deploy-svc-exec": {
+    "first": [
+     "staging",
+     "prod-a",
+     "prod-b"
+    ],
+    "dry": true,
+    "money": {
+     "except_first": [
+      "staging"
+     ]
+    }
+   },
+   "deploy-live-a": {
+    "money": true
+   },
+   "deploy-live-b": {
+    "money": true
+   },
+   "deploy-paper": {
+    "money": false
+   },
+   "deploy-crawler": {
+    "dry": true,
+    "money": false
+   }
+  },
+  "running_ref": "bin/running-build-ref"
+ },
+ "prompt": {
+  "launcher": [
+   "위키·설계 문서는 저장소의 docs/wiki/ 아래에 있다. 필요할 때마다 grep·Read 로 찾아 근거로 삼는다."
+  ],
+  "studio": [
+   "- 손대기 전에 AGENTS.md 의 관련 규칙을 확인하고, 필요한 문서(docs/wiki/)를 찾아 읽은 뒤 근거로 삼는다."
+  ]
+ }
+}

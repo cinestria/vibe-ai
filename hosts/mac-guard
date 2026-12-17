@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# mac-guard — 맥 로컬 검사 모델(Granite Guardian 4.1 8B Q8 GGUF · llama.cpp llama-server)을 켜고 끄고 본다.
+# [WHY 2026-12-10] 사용자 «granite 개선» → 맥 로컬 판정. 실측: Granite 계산은 한 번 0.38초인데 맥 → gpu1 cloudflared 터널이
+#   요청마다 0.6~0.8초를 더하고 명령 하나에 두 번 묻는다(맥에서 본 판정 중앙값 3.1초). 맥 로컬이면 터널이 없다.
+#   모델 파일 = gpu1 ollama 가 쓰는 바로 그 GGUF(blob sha256-93d078a5…)를 복사한 것 — 같은 가중치.
+#   guard.py 는 이 서버(:18435)에 먼저 묻고, 못 닿으면 gpu1 ollama 터널(:18434)로 넘긴다. 맥 예비 Qwen(hosts/mac-llm)이 올라가 있으면
+#   메모리가 모자라므로 start 는 거절한다(그동안 판정은 gpu1 로 간다).
+# 쓰기: hosts/mac-guard start | stop | status
+set -euo pipefail
+PORT="${MAC_GUARD_PORT:-18435}"
+IDLE_S="${MAC_GUARD_IDLE_S:-1800}"
+MODEL="${MAC_GUARD_MODEL:-$HOME/models/granite4.1-guardian-8b-q8/granite4.1-guardian-8b-q8_0.gguf}"
+eval "$(python3 -I "$(dirname "$0")/../bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — 상태 폴더(M_STATE_DIR)
+STATE="$M_STATE_DIR/mac-guard"; mkdir -p "$STATE"
+LOG="$STATE/server.log"
+up() { curl -sf -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
+
+case "${1:-status}" in
+  start)
+    if up; then echo "✅ mac-guard 이미 떠 있다 :$PORT"; exit 0; fi
+    if curl -sf -m 2 "http://127.0.0.1:${MAC_LLM_PORT:-18096}/health" >/dev/null 2>&1; then
+      echo "⏭ mac-llm(맥 예비 Qwen)이 올라가 있어 mac-guard 를 띄우지 않는다 — 판정은 gpu1 로" >&2; exit 3
+    fi
+    command -v llama-server >/dev/null || { echo "❌ llama-server 없음 — brew install llama.cpp" >&2; exit 1; }
+    [ -f "$MODEL" ] || { echo "❌ 모델 파일 없음: $MODEL" >&2; exit 1; }
+    # -c 16384 = ollama 쪽 num_ctx 와 같다(정책 granite.options) · -np 2 = 거부·확인 두 기준을 동시에
+    nohup llama-server -m "$MODEL" --host 127.0.0.1 --port "$PORT" -ngl 99 -c 16384 -np 2 --jinja >"$LOG" 2>&1 </dev/null &
+    echo $! >"$STATE/server.pid"
+    for _ in $(seq 1 90); do up && break; sleep 1; done
+    up || { echo "❌ mac-guard 기동 실패 — $LOG" >&2; exit 1; }
+    nohup bash -c '
+      idle=0; while kill -0 "$1" 2>/dev/null; do
+        sleep 60
+        busy=$(curl -s -m 3 "http://127.0.0.1:$2/slots" | python3 -c "import json,sys
+try: print(int(any(s.get(\"is_processing\") for s in json.load(sys.stdin))))
+except Exception: print(1)" 2>/dev/null || echo 1)
+        last=$(stat -f %m "$4" 2>/dev/null || echo 0); now=$(date +%s)
+        if [ "$busy" = 1 ] || [ $((now-last)) -lt 60 ]; then idle=0; else idle=$((idle+60)); fi
+        [ "$idle" -ge "$3" ] && { kill "$1"; echo "$(date -u +%FT%TZ) 유휴 $3초 — 내림" >>"$4"; break; }
+      done' _ "$(cat "$STATE/server.pid")" "$PORT" "$IDLE_S" "$LOG" >/dev/null 2>&1 </dev/null &
+    echo "✅ mac-guard :$PORT (유휴 ${IDLE_S}초 뒤 내림)" ;;
+  stop)
+    [ -f "$STATE/server.pid" ] && kill "$(cat "$STATE/server.pid")" 2>/dev/null || true
+    rm -f "$STATE/server.pid"; echo "⏹ mac-guard 내림" ;;
+  status)
+    if up; then echo "up :$PORT"; else echo "down"; fi ;;
+  *) echo "쓰기: hosts/mac-guard start | stop | status" >&2; exit 2 ;;
+esac

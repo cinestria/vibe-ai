@@ -1,0 +1,110 @@
+{
+ "_why": "예시 대상의 어댑터 설정 — vibe-ai 저장소 자신을 대상으로 삼는다(자기 수정 견본). 대상 저장소 = vibe-ai 소스 체크아웃(app/.env 의 VIBE_AI_TARGET). 시험 DB·중계 없음. 실제 대상 설정은 local/targets/<이름>/.local_llm/ 에 둔다(커밋하지 않음).",
+ "name": "example",
+ "main_branch": "main",
+ "worktree_name": "vibe-ai",
+ "node_modules": [
+  "app/node_modules"
+ ],
+ "secrets": {
+  "_why": "읽기 거부에 더할 홈 아래 경로(기본 목록 = .ssh·.aws·.config/gh·.pgpass·.netrc·.docker·.kube·.claude.json·.claude/.credentials.json)",
+  "home_extra": [
+   ".config/job-sched"
+  ]
+ },
+ "host_budget": {
+  "_why": "LLM 호스트 고르기·머신 카드의 메모리 예산. none = 예산을 보지 않는다. 같은 상자를 다른 일과 나눠 쓰면 sched-db(PostgreSQL 예산 장부 · 대상 저장소 env 파일의 url_key) 또는 command(여유 GB 를 찍는 명령)를 쓴다 — docs/wiki/OPERATIONS.md.",
+  "kind": "none"
+ },
+ "checks": [
+  {
+   "label": "앱 타입·시험",
+   "match": "^app/",
+   "cmd": "cd app && npx svelte-kit sync && npx svelte-check --threshold error && npx vitest run"
+  },
+  {
+   "label": "검사기 정책 시험",
+   "match": "^(guard/|targets/)",
+   "cmd": "python3 -m unittest guard/test_guard_policy.py"
+  },
+  {
+   "label": "관문 시험",
+   "match": "^(gate/|guard/)",
+   "cmd": "node --test gate/ && python3 -m unittest guard/test_guard_gate.py"
+  },
+  {
+   "label": "유튜브 대본 · 화면 시험",
+   "match": "^bin/(yt-transcript|yt-frames|lib/(test_)?yt_(transcript|frames)\\.py)$",
+   "cmd": "python3 -m unittest bin/lib/test_yt_transcript.py bin/lib/test_yt_frames.py"
+  },
+  {
+   "label": "셸 문법",
+   "match": "^(bin|hosts)/",
+   "live": true,
+   "cmd": "for f in {files}; do if head -1 \"$f\" | grep -q bash; then bash -n \"$f\" || exit 1; fi; done"
+  },
+  {
+   "label": "JS 문법",
+   "match": "\\.(mjs|js)$",
+   "exclude": "^app/",
+   "live": true,
+   "cmd": "for f in {files}; do node --check \"$f\" || exit 1; done"
+  },
+  {
+   "label": "파이썬 문법",
+   "match": "\\.py$",
+   "live": true,
+   "cmd": "for f in {files}; do python3 -m py_compile \"$f\" || exit 1; done"
+  },
+  {
+   "label": "JSON 문법",
+   "match": "\\.json$",
+   "live": true,
+   "cmd": "for f in {files}; do python3 -m json.tool \"$f\" >/dev/null || exit 1; done"
+  }
+ ],
+ "deploy": {
+  "_why": "배포 = «제안은 Qwen, 실행은 사람의 버튼». 허용 목록(targets) 밖의 스크립트·인자는 카드조차 만들지 않는다. bin/deploy-agentd 가 실행 데몬을 origin/main 판으로 올린다.",
+  "dir": "bin",
+  "pattern": "^deploy-[a-z0-9-]+$",
+  "example": "bin/deploy-agentd",
+  "targets": {
+   "deploy-agentd": {
+    "dry": true,
+    "money": false
+   }
+  },
+  "_why_ref": "올릴 판 규칙 — 병합 안 된 커밋이 있으면 잠김 · 병합됐으면 병합 sha · 병합할 것이 없으면 제안 때의 origin/main(app/src/lib/server/local-agent-deploy.ts pickRef)."
+ },
+ "prompt": {
+  "launcher": [
+   "설계·운영 문서는 README.md 와 docs/(USAGE · SAFETY · OPERATIONS · notes) 에 있다. 필요할 때마다 grep·Read 로 찾아 근거로 삼는다."
+  ],
+  "studio": [
+   "- 이 저장소는 vibe-ai — 로컬 모델 실행 도구의 소스다(지금 너를 돌리는 도구와 같은 코드). 여기서 고친 것은 사람이 검토·병합하고 판을 올리기(bin/vibe-ai-agentd upgrade) 전에는 도는 도구에 반영되지 않는다.",
+   "- 실행기·검사기·중계·샌드박스·정책(bin/ · guard/ · relay/ · targets/)을 고치면 병합 때 사람 검토가 따로 필요하다. 그 까닭을 커밋 본문에 분명히 적는다. 울타리를 느슨하게 하는 변경은 하지 말고 사람에게 제안만 한다.",
+   "- 앱은 app/(SvelteKit 3 · Svelte 5 runes · import 는 #lib/<경로>.<확장자>). 고친 뒤 cd app && npx svelte-check --threshold error && npx vitest run 으로 확인한다."
+  ]
+ },
+ "host_commands": {
+  "_why": "[2026-12-17] 샌드박스 밖에서 실행 데몬이 돌리는 읽기 전용 명령 — 모델은 ```host-cmd 로 요청하고 출력만 판독한다(docs/wiki/SAFETY.md «샌드박스 밖 명령»).",
+  "yt-transcript": {
+   "cmd": [
+    "bin/yt-transcript"
+   ],
+   "label": "유튜브 대본 받기 — 제목 · 설명 · 챕터 · 자막(읽기 전용 · 준비: uv tool install yt-dlp)",
+   "timeout_s": 300,
+   "model": true,
+   "args_re": "(https?://)?(www\\.|m\\.|music\\.)?(youtube\\.com|youtu\\.be)/[\\w.,:=@%+/?&#~-]+|[A-Za-z0-9_-]{11}"
+  },
+  "yt-frames": {
+   "cmd": [
+    "bin/yt-frames"
+   ],
+   "label": "유튜브 화면 그림 — 주소만 = 장면이 바뀌는 순간을 모은 한눈에 보기 그림 + 칸별 시각 표 · 주소 뒤 시각(3:12 …, 최대 8) = 그 화면을 원래 크기로(읽기 전용 · 준비: uv tool install yt-dlp · brew install ffmpeg)",
+   "timeout_s": 600,
+   "model": true,
+   "args_re": "((https?://)?(www\\.|m\\.|music\\.)?(youtube\\.com|youtu\\.be)/[\\w.,:=@%+/?&#~-]+|[A-Za-z0-9_-]{11})( ([0-9]{1,2}:)?[0-9]{1,2}:[0-9]{2}| [0-9]{1,5}){0,8}"
+  }
+ }
+}

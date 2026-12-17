@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""mac-relay — 맥 로컬 고정 포트 중계(127.0.0.1 전용). 연결마다 «직접 경로가 살아 있으면 직접, 아니면 cloudflared 터널».
+
+[WHY 2026-12-10] 사용자 «gpu2·gpu1·맥 모두 유동 IP» → 3안(포트 고정 중계) 채택.
+  직접 경로(WireGuard · hosts/mac-wg)는 유동 IP 가 바뀌면 끊긴다. 실행기(bin/qwen-local)가 직접 포트에 묶여 있으면 그 턴의 남은 요청이
+  전부 실패했다. 이 중계는 실행기가 붙는 포트를 고정하고, 새 연결마다 뒤쪽을 고른다 — 직접 경로가 죽으면(로컬 리스너가 사라져
+  연결이 즉시 거절됨) 다음 연결은 cloudflared 터널로 간다. 끊긴 그 요청 하나는 Claude Code 가 재시도한다(새 연결 = 새 선택).
+  포트를 인터넷에 여는 일은 없다(127.0.0.1 바인드) · 맥 IP 가 바뀌었으면 hosts/mac-wg sync(다음 실행 시작 때 자동).
+
+중계 포트 → 후보 순서(앞에서 먼저 붙는 쪽):
+  18441 gpu1 Basalt  → WireGuard <gpu1 wg>:18091 · cloudflared 127.0.0.1:18091
+  18442 gpu2 Basalt  → WireGuard <gpu2 wg>:18091 · cloudflared 127.0.0.1:18095
+  18443 gpu1 Granite → WireGuard <gpu1 wg>:11434 · cloudflared 127.0.0.1:18434
+  18444 gpu1 관문    → WireGuard <gpu1 wg>:18450 · ssh 터널 127.0.0.1:18451 (gate/vibe-gate.mjs · 2026-12-12)
+  WireGuard 주소·상태 폴더 = ~/.config/vibe-ai/machine.json(bin/lib/machine.py).
+  [WHY 2026-12-10] 직접 경로 = WireGuard(hosts/mac-wg). 맥 인터페이스가 안 올라가 있으면 WireGuard 주소가 기본 경로로 나가 SYN 이 답 없이
+  떠돌므로 WireGuard 후보엔 짧은 시한(0.5초 · 실측 왕복 4ms)을 준다.
+쓰기: hosts/mac-relay start | stop | status
+"""
+import asyncio
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "lib"))
+import machine  # noqa: E402 — ~/.config/vibe-ai/machine.json
+
+M = machine.load()
+G1, G2 = M["hosts"]["gpu1"]["wg"], M["hosts"]["gpu2"]["wg"]
+WG_TIMEOUT = 0.5
+ROUTES = {
+    18441: [(G1, 18091, WG_TIMEOUT), ("127.0.0.1", 18091, 3)],
+    18442: [(G2, 18091, WG_TIMEOUT), ("127.0.0.1", 18095, 3)],
+    18443: [(G1, 11434, WG_TIMEOUT), ("127.0.0.1", 18434, 3)],
+    18444: [(G1, 18450, WG_TIMEOUT), ("127.0.0.1", 18451, 3)],
+}
+STATE = os.path.join(M["state_dir"], "mac-relay")
+PID = os.path.join(STATE, "relay.pid")
+LOG = os.path.join(STATE, "relay.log")
+
+
+def alive() -> bool:
+    try:
+        os.kill(int(open(PID).read().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+async def pipe(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+    try:
+        while data := await r.read(65536):
+            w.write(data)
+            await w.drain()
+    except (ConnectionError, OSError):
+        pass
+    finally:
+        try:
+            w.close()
+        except OSError:
+            pass
+
+
+def handler(front: int):
+    cands = ROUTES[front]
+
+    async def on_conn(cr: asyncio.StreamReader, cw: asyncio.StreamWriter) -> None:
+        up = None
+        for host, port, tmo in cands:  # WireGuard → cloudflared
+            try:
+                up = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=tmo)
+                break
+            except (OSError, asyncio.TimeoutError):
+                continue
+        if up is None:
+            cw.close()
+            return
+        ur, uw = up
+        await asyncio.gather(pipe(cr, uw), pipe(ur, cw))
+
+    return on_conn
+
+
+async def serve() -> None:
+    servers = [await asyncio.start_server(handler(p), "127.0.0.1", p) for p in ROUTES]
+    await asyncio.gather(*(s.serve_forever() for s in servers))
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    os.makedirs(STATE, exist_ok=True)
+    if cmd == "status":
+        print("up " + " ".join(map(str, ROUTES)) if alive() else "down")
+        return 0
+    if cmd == "stop":
+        if alive():
+            os.kill(int(open(PID).read().strip()), signal.SIGTERM)
+        print("⏹ mac-relay 내림")
+        return 0
+    if cmd == "start":
+        if alive():
+            print("✅ mac-relay 이미 떠 있다")
+            return 0
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "_serve"], stdin=subprocess.DEVNULL,
+                         stdout=open(LOG, "a"), stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(30):
+            try:
+                socket.create_connection(("127.0.0.1", 18441), timeout=0.2).close()
+                print("✅ mac-relay 127.0.0.1:" + "·".join(map(str, ROUTES)))
+                return 0
+            except OSError:
+                time.sleep(0.1)
+        print(f"❌ mac-relay 기동 실패 — {LOG}", file=sys.stderr)
+        return 1
+    if cmd == "_serve":
+        open(PID, "w").write(str(os.getpid()))
+        asyncio.run(serve())
+        return 0
+    print("쓰기: hosts/mac-relay start | stop | status", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

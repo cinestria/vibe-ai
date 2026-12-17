@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# mac-wg — 맥 ↔ gpu2·gpu1 WireGuard(UDP) 직접 경로. 사용자 «와이어가드로 진행».
+# [WHY 2026-12-10] cloudflared 는 Cloudflare 시애틀(colo=SEA)을 돌아 요청 하나 0.60초, 직접은 0.004초(실측).
+#   그 전 방식(맥 TCP sshd 를 잠깐 열어 원격이 역포워드 · 걷음)은 끊길 때마다 포트를 다시 열어야 해 자동 복구를 못 했다. WireGuard 는
+#   ① 키가 안 맞는 패킷엔 아예 응답하지 않아(스캔에 안 보임) 맥 UDP 포트를 상시로 둬도 되고 ② 원격(공유기 NAT 뒤)이 먼저
+#   보내는 keepalive 로 NAT 구멍을 유지하며(맥은 공인 IP · 공유기 설정 0) ③ 원격 IP 가 바뀌면 WireGuard 가 스스로 따라간다.
+#   맥 IP 가 바뀌면 원격이 옛 주소로 보내므로 `sync` 가 cloudflared ssh(IP 와 무관한 통로)로 원격 Endpoint 를 고친다.
+#   개인키는 만든 호스트를 떠나지 않는다(공개키만 오간다). 원격 서비스는 127.0.0.1 에만 묶여 있어 socat 이 wg 주소에서 넘긴다.
+#
+# 주소·포트·인터페이스 이름·ssh 별칭 = ~/.config/vibe-ai/machine.json(wg · hosts.<역할>.wg · .ssh) — 맥이 받는 쪽(UDP wg.port)
+#   gpu1: <wg>:18091 → Basalt 127.0.0.1:8091 · <wg>:11434 → ollama(Granite) 127.0.0.1:11434
+#   gpu2: <wg>:18091 → Basalt 127.0.0.1:8091
+# 쓰기: hosts/mac-wg setup   — 키·원격 설정(원격 sudo) · 맥 설정 파일 작성. 맥 인터페이스 올리기는 sudo 라 사람이 한다(출력 안내)
+#       hosts/mac-wg sync    — 맥 공인 IP 가 바뀌었으면 원격 Endpoint 를 고친다(맥 sudo 불필요)
+#       hosts/mac-wg status  — 핸드셰이크·포트 확인
+set -euo pipefail
+eval "$(python3 -I "$(dirname "$0")/../bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json(M_*)
+D="$M_STATE_DIR/wg"; mkdir -p "$D"; chmod 700 "$D"
+IF="$M_WG_IFACE"; CONF="$D/$IF.conf"; PORT="$M_WG_PORT"; MAC_ADDR="$M_WG_MAC"; FWD_UNIT="$M_UNIT_PREFIX-wg-fwd"
+WG=/opt/homebrew/bin/wg
+HOSTS=(gpu1 gpu2)
+ADDR_gpu1="$M_gpu1_WG"; ADDR_gpu2="$M_gpu2_WG"
+FWD_gpu1="18091:8091 11434:11434"; FWD_gpu2="18091:8091"
+sshof() { local v="M_${1}_SSH"; printf '%s' "${!v}"; }
+
+mac_ip() { ifconfig | awk '/inet /{print $2}' | grep -vE '^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1; }
+
+remote_conf() { # $1 host · $2 mac pub · $3 mac ip — 원격에서 키를 만들고(없으면) 설정·서비스를 쓴다
+  local h="$1" a fw
+  a="ADDR_$h"; fw="FWD_$h"
+  ssh "$(sshof "$h")" "set -e
+    sudo install -d -m 700 /etc/wireguard
+    sudo test -f /etc/wireguard/$IF.key || (umask 077; wg genkey | sudo tee /etc/wireguard/$IF.key >/dev/null)
+    sudo sh -c 'wg pubkey < /etc/wireguard/$IF.key > /etc/wireguard/$IF.pub'
+    sudo tee /etc/wireguard/$IF.conf >/dev/null <<CFG
+[Interface]
+Address = ${!a}/32
+PostUp = wg set %i private-key /etc/wireguard/$IF.key
+
+[Peer]
+PublicKey = $2
+Endpoint = $3:$PORT
+AllowedIPs = $MAC_ADDR/32
+PersistentKeepalive = 25
+CFG
+    sudo chmod 600 /etc/wireguard/$IF.conf
+    sudo systemctl enable -q wg-quick@$IF
+    sudo systemctl restart wg-quick@$IF
+    for pair in ${!fw}; do
+      lp=\${pair%%:*}; tp=\${pair#*:}
+      sudo tee /etc/systemd/system/$FWD_UNIT-\$lp.service >/dev/null <<UNIT
+[Unit]
+Description=$FWD_UNIT ${!a}:\$lp -> 127.0.0.1:\$tp (hosts/mac-wg)
+After=wg-quick@$IF.service
+BindsTo=wg-quick@$IF.service
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:\$lp,bind=${!a},reuseaddr,fork TCP:127.0.0.1:\$tp
+Restart=always
+RestartSec=2
+DynamicUser=yes
+[Install]
+WantedBy=wg-quick@$IF.service
+UNIT
+      sudo systemctl daemon-reload
+      sudo systemctl enable -q --now $FWD_UNIT-\$lp.service
+      sudo systemctl restart $FWD_UNIT-\$lp.service
+    done
+    sudo cat /etc/wireguard/$IF.pub"
+}
+
+case "${1:-status}" in
+  setup)
+    ip="$(mac_ip)"; [ -n "$ip" ] || { echo "❌ 맥에 공인 IP 가 없다 — 지금 구성(맥이 받는 쪽)은 못 쓴다" >&2; exit 1; }
+    [ -f "$D/$IF.key" ] || (umask 077; "$WG" genkey >"$D/$IF.key")
+    "$WG" pubkey <"$D/$IF.key" >"$D/$IF.pub"
+    mpub="$(cat "$D/$IF.pub")"
+    peers=""
+    for h in "${HOSTS[@]}"; do
+      pub="$(remote_conf "$h" "$mpub" "$ip" | tail -1)"
+      a="ADDR_$h"; peers+=$'\n'"[Peer]"$'\n'"# $h"$'\n'"PublicKey = $pub"$'\n'"AllowedIPs = ${!a}/32"$'\n'
+      echo "✅ $h 설정 · wg ${!a}"
+    done
+    umask 077
+    printf '[Interface]\nAddress = '"$MAC_ADDR"'/32\nListenPort = %s\nPrivateKey = %s\n%s' "$PORT" "$(cat "$D/$IF.key")" "$peers" >"$CONF"
+    echo "$ip" >"$D/last_ip"
+    echo "📝 맥 설정 = $CONF"
+    echo "👉 맥 인터페이스 올리기(관리자 비밀번호 필요 · 사람이):"
+    echo "   sudo env PATH=/opt/homebrew/bin:\$PATH wg-quick up $CONF" ;;
+  sync)
+    ip="$(mac_ip)"; [ -n "$ip" ] || { echo "⏭ 맥 공인 IP 없음"; exit 0; }
+    [ "$(cat "$D/last_ip" 2>/dev/null)" = "$ip" ] && [ "${2:-}" != "-f" ] && { echo "✅ 맥 IP 그대로 $ip"; exit 0; }
+    mpub="$(cat "$D/$IF.pub")"
+    for h in "${HOSTS[@]}"; do
+      ssh "$(sshof "$h")" "sudo wg set $IF peer $mpub endpoint $ip:$PORT && sudo sed -i 's/^Endpoint = .*/Endpoint = $ip:$PORT/' /etc/wireguard/$IF.conf" \
+        && echo "🔁 $h Endpoint → $ip:$PORT"
+    done
+    echo "$ip" >"$D/last_ip" ;;
+  status)
+    for h in "${HOSTS[@]}"; do
+      a="ADDR_$h"
+      ssh "$(sshof "$h")" "sudo wg show $IF latest-handshakes 2>/dev/null | awk '{print \"$h 핸드셰이크\", (\$2>0? systime()-\$2 \"초 전\" : \"없음\")}'" || echo "$h ?"
+      nc -z -G 2 "${!a}" 18091 2>/dev/null && echo "  ✅ ${!a}:18091 (Basalt)" || echo "  ❌ ${!a}:18091"
+    done ;;
+  *) echo "쓰기: hosts/mac-wg setup | sync [-f] | status" >&2; exit 2 ;;
+esac

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Print Gpu1 LLM conversations the studio page (/llm) saved to disk.
+# Usage: bin/llm-chats            -> list conversations (newest first)
+#        bin/llm-chats <n|id>     -> print one (1 = newest), thinking folded to its length
+#        bin/llm-chats <n|id> -t  -> same, with the model's thinking text in full
+# Dir = $LLM_LOG_DIR or $VIBE_AI_DATA/llm-chats (default ~/.local/share/vibe-ai — same as app/src/lib/server/blob-store.ts).
+# When app/.env carries R2_BUCKET the app stores chats in Cloudflare R2 — this reads only the local disk copy.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${VIBE_AI_DATA:-$(sed -n 's/^VIBE_AI_DATA=//p' "$ROOT/app/.env" 2>/dev/null | tail -1)}"
+DATA="${DATA:-$HOME/.local/share/vibe-ai}"; DATA="${DATA/#\~/$HOME}"
+DIR="${LLM_LOG_DIR:-$DATA/llm-chats}"
+grep -q '^R2_BUCKET=.' "$ROOT/app/.env" 2>/dev/null && echo "⚠ R2_BUCKET is set — chats live in R2; showing the local copy only" >&2
+[ -d "$DIR" ] || { echo "no conversations yet: $DIR" >&2; exit 1; }
+exec python3 -I - "$DIR" "$@" <<'PY'
+import json, os, sys
+d = sys.argv[1]; args = sys.argv[2:]
+show_think = '-t' in args
+args = [a for a in args if a != '-t']
+files = sorted((os.path.join(d, f) for f in os.listdir(d) if f.endswith('.json')), key=os.path.getmtime, reverse=True)
+if not files:
+    sys.exit(f'no conversations yet: {d}')
+def load(p):
+    with open(p) as f: return json.load(f)
+if not args:
+    for i, p in enumerate(files, 1):
+        c = load(p); first = next((m['content'] for m in c['msgs'] if m['role'] == 'user'), '')
+        print(f"{i:>3}  {c['updatedAt'][:16]}  {c['model']}  think={c['think']}  turns={sum(m['role']=='user' for m in c['msgs'])}  {first[:60]!r}  {c['id']}")
+    sys.exit(0)
+key = args[0]
+p = files[int(key) - 1] if key.isdigit() else os.path.join(d, f'{key}.json')
+c = load(p)
+print(f"# {c['id']} · {c['model']} · think={c['think']} · {c['createdAt'][:16]} → {c['updatedAt'][:16]}\n")
+if c.get('system'): print(f"> system: {c['system']}\n")
+for m in c['msgs']:
+    if m['role'] == 'user':
+        imgs = f"[이미지 {len(m['images'])}장]\n" if m.get('images') else ''
+        print(f"## 🧑 질문\n{imgs}{m['content']}\n")
+        continue
+    print('## 🤖 답변')
+    if m.get('thinking'):
+        print(f"<생각 {len(m['thinking'])}자>\n{m['thinking']}\n</생각>\n" if show_think else f"<생각 {len(m['thinking'])}자 — -t 로 전문>")
+    for t in m.get('tools') or []:
+        a = t.get('args') if isinstance(t.get('args'), dict) else {}
+        what = a.get('query') or a.get('url') or json.dumps(t.get('args'), ensure_ascii=False)
+        print(f"[도구 {t['name']}] {what} — {t.get('summary', '')}")
+    print(m['content'])
+    if m.get('error'): print(f"⚠ {m['error']}")
+    s = m.get('stat')
+    if s: print(f"\n({s['tokens']} tok · {s['tps']:.1f} tok/s · {s['totalSec']:.1f}s)")
+    print()
+PY

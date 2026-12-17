@@ -1,0 +1,22 @@
+{
+  "$comment": "qwen-local 고정 설정 중 «정책이 아닌 부분»(검사 훅 연결 · 플러그인 · includeCoAuthoredBy). 권한(permissions)·샌드박스(sandbox) 정본은 `.local_llm/settings.json` 으로 옮겼다(2026-12-10) — bin/qwen-local 이 둘을 합쳐 임시 파일로 넘긴다(프로젝트 훅 + 비밀 파일 절대경로 denyRead 포함). 프로젝트 settings 의 allow 목록은 로컬 모델에 넘기지 않는다(--setting-sources user). includeCoAuthoredBy=false — 로컬 모델 커밋에 Claude 공동저자 트레일러가 붙어 작성자를 속였다(실측 2026-12-07); 출처는 Generated-By 트레일러로 적게 한다.",
+  "enabledPlugins": {
+    "cloudflare@cloudflare": false
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$VIBE_AI_HOME/guard/guard.py\"",
+            "timeout": 700,
+            "statusMessage": "로컬 명령 검사(확정 거부 → 확정 허용 → 검사 모델)"
+          }
+        ]
+      }
+    ]
+  },
+  "includeCoAuthoredBy": false
+}

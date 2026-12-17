@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "vibe-ai-app", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "app", "run", "dev"], "port": 5180 },
+    { "name": "vibe-ai-app-check", "runtimeExecutable": "env", "runtimeArgs": ["PORT=5183", "npm", "--prefix", "app", "run", "dev"], "port": 5183 }
+  ]
+}

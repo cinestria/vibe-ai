@@ -1,0 +1,475 @@
+#!/usr/bin/env bash
+# qwen-local — Claude Code 를 gpu1 로컬 모델(Basalt Qwen4-35B-A3B)로 돌린다. Claude 토큰이 떨어졌을 때 쓰는 대체 운전석.
+#
+# [WHY 2026-12-06] 사용자: 「클로드 토큰 떨어졌을 때 명령을 직접 내리긴 해야 하거든」 + 명령을 하나하나 보는 건 빡세다.
+#   로컬 모델은 판단이 Claude 보다 약하다 ⇒ 안전은 모델이 아니라 «겹»이 진다:
+#   1. 환경 비움 — env -i 로 허용 목록만 넘긴다(DATABASE_URL·API 키·SSH 에이전트가 하위 명령에 닿지 않는다).
+#   2. 설정 출처 = user 만 — 프로젝트 .claude/settings.json 의 allow(git *, bin/*, 배포 CLI *, ssh <호스트> * …)를 넘기지 않는다.
+#      프로젝트 «훅»은 그대로 합친다(대상 저장소가 둔 잡 스케줄러·얼린 선반 검사 등).
+#   3. 샌드박스(macOS Seatbelt) — Bash 쓰기 = 작업 폴더·TMPDIR·cargo/bun 캐시, 네트워크 = crates.io·npm 만(그 밖은 거부),
+#      비밀 파일 읽기 거부, 샌드박스 밖 실행 금지.
+#   4. 권한 규칙 — .env·key/ 읽기, .claude/·.local_llm/ 편집, WebFetch/WebSearch, git push 등. 정본 = `.local_llm/settings.json`(아래 «설정 합치기»).
+#   5. 명령 검사 훅 — guard/guard.py: 확정 거부 → 확정 허용 → Granite Guardian(ollama)이 allow/ask/deny.
+#      ask 만 사람에게 묻는다. 판정 기록 = $VIBE_AI_DATA/qwen-local/guard.jsonl
+#   MCP 서버는 하나도 붙이지 않는다(--strict-mcp-config) — github·filesystem MCP 가 샌드박스를 우회한다.
+# ⚠ 이 안에서는 gpu2·gpu1 배치 잡(잡 대기열 → DB)·ssh·배포가 안 된다. 그건 의도다 — 사람이 한다.
+# ⚠ Basalt = QWEN_LOCAL_HOST(gpu1 기본 · gpu2) 의 systemd 유닛 <units>-basalt(~/.config/vibe-ai/machine.json · 인자 정본 = hosts/lib/basalt-args.sh) — 꺼져 있으면 그 유닛을 켠다.
+#
+# 호출자 env: QWEN_LOCAL_APPROVAL_URL·QWEN_LOCAL_RUN_ID(검사 훅이 «확인» 명령을 그 주소로 승인 요청) ·
+#   QWEN_LOCAL_APPEND(시스템 프롬프트에 덧붙일 지시). 스튜디오 「로컬 에이전트」가 쓴다(app/src/lib/server/local-agent.ts).
+#   QWEN_LOCAL_RUN_ROOT(실행 폴더 sandbox/<id> — «실행마다 폴더 하나» 2026-12-10 · 스튜디오 새 실행만 준다: TMPDIR·--add-dir·
+#   샌드박스 쓰기·다른 실행/세션 읽기 거부. 아래 «실행 폴더» 절). 없으면 예전 동작(CLI · qwen-local-task).
+#   백그라운드 작업(bin/agent-bg): QWEN_LOCAL_BG_TOKEN(실행마다 발급 · 모델 셸에는 http://bg/<토큰> 꼴로 싣는다) · QWEN_LOCAL_BG_SOCK(서버 소켓).
+#   스튜디오 Code 헤더(2026-12-09)가 보내는 값 — QWEN_LOCAL_MODEL(모델) · QWEN_LOCAL_THINK(false|low|medium|high · 기본 high) ·
+#   QWEN_LOCAL_WEB=1(WebFetch/WebSearch 허용) · QWEN_LOCAL_KOREAN=0(한국어 머리말 생략). 없으면 전부 예전 기본값.
+# 쓰기: bin/qwen-local [claude 인자…]      예) bin/qwen-local · bin/qwen-local -p "cargo test 돌려 봐"
+set -euo pipefail
+# [WHY 2026-12-07] 이름 변경 claude-local → qwen-local(사용자 「qwen-local 로 바꿔야 안헷갈릴거」). 옛 환경변수 이름은 조용히 무시되면
+#   기본값으로 돈다(작업 폴더·DB·승인 주소가 바뀐 채) ⇒ 남아 있으면 죽는다(AGENTS.md 변경 체크리스트 5).
+if OLD="$(env | grep -o '^CLAUDE_LOCAL_[A-Z_]*' | tr '\n' ' ')" && [ -n "$OLD" ]; then
+  echo "❌ 옛 환경변수 이름: $OLD— QWEN_LOCAL_* 로 바꿔라(bin/claude-local → bin/qwen-local)" >&2; exit 1
+fi
+
+# [WHY 2026-12-11] vibe-ai 로 떼어 냄 — 도구 자리(ROOT = 이 저장소: 검사기·중계·호스트 운영)와 대상 저장소(TARGET = 모델이 일하는 곳:
+#   정책·프로젝트 훅·비밀 파일·메모리·스킬)를 가른다. 경로 해석 = bin/lib/target.sh(앱 = app/src/lib/server/target.ts 와 같은 규칙).
+source "$(dirname "$0")/lib/target.sh"
+ROOT="$VIBE_AI_HOME"; TARGET="$VIBE_AI_TARGET"; CFG="$VIBE_AI_TARGET_CONFIG"
+# [WHY 2026-12-12] 머신 이름·주소 = ~/.config/vibe-ai/machine.json(커밋하지 않음 · 견본 local.example/machine.json) — M_* 변수(bin/lib/machine.py).
+#   여기서는 호스트를 역할 이름(gpu1 · gpu2 · mac)으로 부르고, ssh 별칭·유닛·관문 경로·WireGuard 주소는 그 파일에서 읽는다.
+eval "$(python3 -I "$ROOT/bin/lib/machine.py" shell)" || { echo "❌ 머신 설정(~/.config/vibe-ai/machine.json)을 못 읽었다" >&2; exit 1; }
+# [WHY 2026-12-09] 사용자 «gpu2에도 Qwen4 를 설치해서 …». Basalt 는 여러 호스트(gpu1·gpu2 …)에 같은 서버로 있다(인자 정본 hosts/lib/basalt-args.sh).
+#   스튜디오 /agent 는 배분기(app/src/lib/server/llm-backend.ts acquireLlm — 노는 호스트 → 잡 대기열 예산 여유)가 골라 QWEN_LOCAL_HOST 로 준다.
+#   터미널에서 그냥 부르면 예전대로 gpu1. gpu2 를 손으로 고를 땐 그 호스트의 배치 잡 메모리 여유(~50GB)를 먼저 봐라 — 이 스크립트는 예산을 안 본다.
+LLM_HOST="${QWEN_LOCAL_HOST:-gpu1}"
+# 바깥 이름(화면 이름 · ssh 별칭 · 관문 경로)으로 불러도 받는다 — 옛 실행 기록·손으로 친 명령.
+for _h in gpu1 gpu2; do
+  for _k in LABEL SSH GATE_ROUTE SCHED; do _v="M_${_h}_${_k}"; [ "$LLM_HOST" = "${!_v}" ] && LLM_HOST="$_h"; done
+done
+case "$LLM_HOST" in
+  gpu1) DEF_PORT=18091; LLM_UNIT="$M_gpu1_UNITS-basalt"; LLM_INSTALL=hosts/gpu1-services-install ;;
+  gpu2) DEF_PORT=18095; LLM_UNIT="$M_gpu2_UNITS-basalt"; LLM_INSTALL=hosts/gpu2-llm-install ;;
+  # [WHY 2026-12-10 · 12-11 oMLX] 맥 예비(hosts/mac-llm · oMLX · 문맥 64K) — 터널 없이 127.0.0.1:18096 에 직접 붙는다.
+  mac)    DEF_PORT=18096; LLM_UNIT=""; LLM_INSTALL=hosts/mac-llm ;;
+  *) echo "❌ QWEN_LOCAL_HOST 는 gpu1 | gpu2 | mac: $LLM_HOST" >&2; exit 1 ;;
+esac
+PORT="${QWEN_LOCAL_PORT:-$DEF_PORT}"
+LLM_SSH=""; LLM_ROUTE=""
+if [ "$LLM_HOST" != mac ]; then _v="M_${LLM_HOST}_SSH"; LLM_SSH="${!_v}"; _v="M_${LLM_HOST}_GATE_ROUTE"; LLM_ROUTE="${!_v}"; fi
+LLM_NAME="$LLM_HOST"; [ "$LLM_HOST" != mac ] && { _v="M_${LLM_HOST}_LABEL"; LLM_NAME="${!_v}"; }
+RELAY_gpu1=18441; RELAY_gpu2=18442
+# [WHY 2026-12-09] 모델 고르기(사용자 «Code 헤더도 Chat 헤더처럼 동일하게 모델 선택…») — 스튜디오가 QWEN_LOCAL_MODEL 로 덮는다.
+#   기본값은 예전 그대로(qwen4-35b-a3b)라 옛 호출자(터미널 · bin/qwen-local-task)의 행동은 안 바뀐다.
+MODEL="${QWEN_LOCAL_MODEL:-qwen4-35b-a3b}"
+[[ "$MODEL" =~ ^[A-Za-z0-9_.:/-]+$ ]] || { echo "❌ QWEN_LOCAL_MODEL 이 이상하다: $MODEL" >&2; exit 1; }
+# [WHY 2026-12-09] 생각 수준(QWEN_LOCAL_THINK=false|low|medium|high — 스튜디오 Code 헤더 «생각 수준»).
+#   MAX_THINKING_TOKENS=0 은 Claude Code 에서 «생각 없이 시작»(번들 문서 문자열).
+# [WHY 2026-12-15] 사용자 «Qwen 은 앞으로 high 를 기본으로» — 기본 medium(4096) → high(8192). 실측: 어려운 수학 medium 45/54 →
+#   high 52/54 · xhigh/max 는 high 와 못 가름 · 코딩은 단계를 올릴수록 나빠짐(max 27/36) ⇒ high 가 천장 직전(docs/wiki/TRIED.md).
+#   ⚠ 이 길(Claude Code → Basalt Anthropic API)의 «high» 는 생각 토큰 상한 8192 이지 reasoning_effort=high 가 아니다 —
+#   실측의 high(상한 없음)는 생각 중앙 약 1천 · 꼬리 2만+ 토큰이라, 꼬리 문제는 여기서 8192 에서 끊긴다.
+case "${QWEN_LOCAL_THINK:-high}" in
+	false) THINK_TOKENS=0 ;;
+	low) THINK_TOKENS=2048 ;;
+	high) THINK_TOKENS=8192 ;;
+	*) THINK_TOKENS=4096 ;;
+esac
+LM="$ROOT/guard"
+# 중계 3종(DB 읽기 · 원격 작업 · 시험 DB 소켓)의 기동·내림 = bin/lib/qwen-relays.sh(정본 한 곳 — bin/qwen-local-bg 도 source 한다).
+source "$ROOT/bin/lib/qwen-relays.sh"
+
+# ── 모델 관문(gpu1 gate/vibe-gate.mjs) ─────────────────────────────────
+# [WHY 2026-12-12] 사용자 «LLM 호출·검사를 앱으로 만들어 gpu1 에 띄우자». 관문이 있으면 모델 요청은 관문 한 주소로 가고(호스트는 경로
+#   /gpu1 · /gpu2), 관문은 응답을 넘기면서 Bash 호출마다 Granite 점수를 미리 만든다 — 검사 훅(guard.py)은 그 점수를 받아 집행한다.
+#   길: 중계 18444(WireGuard <gpu1 wg>:18450 → 끊기면 ssh 터널 18451) — 연결마다 고르므로 턴 도중 WireGuard 가 끊겨도 다음 요청은 이어진다.
+#   토큰(~/.config/vibe-ai/gate-token · hosts/gate-install 이 만든다)이 없거나 관문이 안 닿으면 예전 길(터널 · 직접 Granite).
+#   QWEN_LOCAL_GATE=0 = 예전 길 강제.
+GATE=""; GATE_TOKEN=""; GATE_PSHA=""
+GATE_TOKEN_FILE="${VIBE_AI_GATE_TOKEN_FILE:-$HOME/.config/vibe-ai/gate-token}"
+if [ "${QWEN_LOCAL_GATE:-1}" != 0 ] && [ "$LLM_HOST" != mac ] && [ -z "${QWEN_LOCAL_PORT:-}" ] && [ -r "$GATE_TOKEN_FILE" ]; then
+  GATE_TOKEN="$(tr -d '[:space:]' <"$GATE_TOKEN_FILE")"
+  gate_ok() { curl -sf -m 3 "$1/health" >/dev/null 2>&1; }
+  "$ROOT/hosts/mac-relay" start >/dev/null 2>&1 || true
+  if ! nc -z -G 1 "$M_gpu1_WG" 18450 >/dev/null 2>&1 && ! lsof -nP -iTCP:18451 -sTCP:LISTEN >/dev/null 2>&1; then
+    ssh -fN -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ControlMaster=no -o ControlPath=none \
+      -L "18451:127.0.0.1:18450" "$M_gpu1_SSH" </dev/null >>"${TMPDIR:-/tmp}/qwen-local-tunnel.log" 2>&1 || true   # 아래 Basalt 터널과 같은 이유
+  fi
+  # 중계(새 판 · 연결마다 고름) → WireGuard 바로(중계가 옛 판이라 18444 가 없을 때) → ssh 터널
+  for g in http://127.0.0.1:18444 "http://$M_gpu1_WG:18450" http://127.0.0.1:18451; do gate_ok "$g" && { GATE="$g"; break; }; done
+  if [ -n "$GATE" ]; then
+    gup_llm() { curl -sf -m 3 -H "authorization: Bearer $GATE_TOKEN" "$GATE/$LLM_ROUTE/health" >/dev/null 2>&1; }
+    if ! gup_llm; then
+      echo "🚀 $LLM_NAME Basalt 기동: systemctl --user start $LLM_UNIT"
+      ssh "$LLM_SSH" "systemctl --user start $LLM_UNIT" || true
+      for _ in $(seq 1 30); do gup_llm && break; sleep 1; done
+    fi
+    # 검사 정책(granite 절) 등록 — 이름 = 바이트의 sha256. 훅도 같은 함수(guard.py granite_blob)로 대조한다.
+    GATE_PSHA="$(python3 "$ROOT/guard/guard.py" --granite-blob | curl -sf -m 10 -X PUT -H "authorization: Bearer $GATE_TOKEN" --data-binary @- "$GATE/v1/guard/policy" \
+      | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha"])' 2>/dev/null || true)"
+    if gup_llm && [ -n "$GATE_PSHA" ]; then
+      echo "🚪 관문 $GATE → $LLM_NAME · 검사 정책 ${GATE_PSHA:0:12}"
+    else
+      echo "⚠ 관문은 닿는데 $LLM_NAME 모델 또는 검사 정책 등록이 안 된다 — 예전 길로" >&2
+      GATE=""
+    fi
+  fi
+fi
+
+# ── Basalt 연결(터널 + 원격 기동) ────────────────────────────────────────
+up() { curl -sf -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
+if [ -n "$GATE" ]; then
+  :  # 관문이 모델 길을 맡는다
+elif [ "$LLM_HOST" = mac ]; then
+  up || "$ROOT/hosts/mac-llm" start >&2 || { echo "❌ 맥 예비 LLM 기동 실패" >&2; exit 1; }
+elif ! up; then
+  if ! lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "🔌 터널 127.0.0.1:$PORT → $LLM_NAME:8091"
+    # [WHY 2026-12-07] stdio 를 끊고 띄운다 — gpu1 의 ProxyCommand(cloudflared access ssh)는 ssh -f 가 /dev/null 로 갈기 전의
+    #   stderr 를 물려받아 터널이 사는 내내 쥔다. 스튜디오 /agent 가 이 스크립트를 파이프로 돌리면 그 파이프가 안 닫혀
+    #   자식 'close' 가 영영 안 와 실행이 «진행 중»에 멈췄다(실측: 터널을 이 실행이 새로 띄운 날만 재현). 실패 사유는 로그 파일로.
+    ssh -fN -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ControlMaster=no -o ControlPath=none \
+      -L "$PORT:127.0.0.1:8091" "$LLM_SSH" </dev/null >>"${TMPDIR:-/tmp}/qwen-local-tunnel.log" 2>&1 \
+      || echo "⚠ 터널 실패 — ${TMPDIR:-/tmp}/qwen-local-tunnel.log" >&2
+  fi
+  if ! up; then
+    # [WHY 2026-12-09] Basalt 는 gpu1 systemd 사용자 서비스 <units>-basalt 다(인자 정본 = hosts/gpu1-services-install).
+    #   예전엔 여기서 llm-backend.ts 의 BASALT_ARGS 를 읽어 직접 띄웠는데, 그 상수는 서비스 전환 때 지워졌다 — 남겨 두면 Basalt 가
+    #   꺼진 날 «BASALT_ARGS 를 못 찾았다» 로 죽는다. 띄우는 길은 유닛 하나다.
+    echo "🚀 $LLM_NAME Basalt 기동: systemctl --user start $LLM_UNIT"
+    ssh "$LLM_SSH" "curl -sf -m 3 127.0.0.1:8091/health >/dev/null || systemctl --user start $LLM_UNIT || { echo '$LLM_UNIT 유닛이 없다 — $LLM_INSTALL' >&2; exit 1; }"
+    for _ in $(seq 1 30); do up && break; sleep 1; done
+    up || { echo "❌ Basalt 에 닿지 못했다 ($LLM_NAME: journalctl --user -u $LLM_UNIT)" >&2; exit 1; }
+  fi
+fi
+# [WHY 2026-12-10] 직접 경로 = WireGuard(hosts/mac-wg · 주소 = ~/.config/vibe-ai/machine.json wg) + 포트 고정 중계(hosts/mac-relay ·
+#   127.0.0.1 전용). cloudflared 는 Cloudflare 시애틀을 돌아 요청 하나 0.60초, WireGuard 는 0.005초(실측). 위 cloudflared 터널은 늘
+#   세워 두고, 실행기는 중계에 붙는다 — 중계가 연결마다 «WireGuard 가 닿으면 직접, 아니면 cloudflared» 를 고르므로 유동 IP 가 바뀌어
+#   턴 도중 직접 경로가 끊겨도 다음 요청은 이어진다. 맥 IP 가 바뀌었으면 mac-wg sync 가 원격 Endpoint 를 고친다(비밀번호 불필요).
+#   QWEN_LOCAL_DIRECT=0 = 예전 그대로(cloudflared 직결).
+if [ -z "$GATE" ] && [ -z "${QWEN_LOCAL_PORT:-}" ] && [ "${QWEN_LOCAL_DIRECT:-1}" != 0 ] && [ "$LLM_HOST" != mac ]; then
+  wv="M_${LLM_HOST}_WG"; rv="RELAY_$LLM_HOST"
+  nc -z -G 1 "${!wv}" 18091 >/dev/null 2>&1 || "$ROOT/hosts/mac-wg" sync >/dev/null 2>&1 || true
+  if "$ROOT/hosts/mac-relay" start >/dev/null 2>&1 && curl -sf -m 3 "http://127.0.0.1:${!rv}/health" >/dev/null 2>&1; then
+    PORT="${!rv}"
+    if nc -z -G 1 "${!wv}" 18091 >/dev/null 2>&1; then echo "⚡ 중계 127.0.0.1:$PORT → WireGuard(${!wv} · $LLM_NAME) · 끊기면 cloudflared"
+    else echo "🔀 중계 127.0.0.1:$PORT → cloudflared(WireGuard 안 닿음 — hosts/mac-wg status)"; fi
+  fi
+fi
+LLM_BASE="http://127.0.0.1:$PORT"; LLM_AUTH="local"
+[ -n "$GATE" ] && { LLM_BASE="$GATE/$LLM_ROUTE"; LLM_AUTH="$GATE_TOKEN"; }
+if [ "$LLM_HOST" = mac ]; then echo "✅ oMLX@mac qwen4-35b-a3b(MLX 3bit · 문맥 64K · 예비)"; else
+echo "✅ Basalt@$LLM_NAME $(curl -s -m 3 -H "authorization: Bearer $LLM_AUTH" "$LLM_BASE/health" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("model"),"· 적재됨" if d.get("loaded") else "· 첫 요청 때 적재(~25초)")')"; fi
+# [WHY 2026-12-10] 문맥 창 = 호스트별(Basalt 1M · 맥 64K) — Claude Code 가 그 창에 맞춰 압축해야 서버가 요청을 거절하지 않는다.
+CTX_WIN=1048576; [ "$LLM_HOST" = mac ] && CTX_WIN=65536
+# [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M» — 자동 압축 기준(QWEN_LOCAL_COMPACT · 스튜디오 Code 헤더)은
+#   모델 한도(CTX_WIN)와 따로 둔다: 한도는 그대로, «언제 대화를 요약하나»만 낮춘다. 한도를 넘는 값·이상한 값은 한도로.
+COMPACT_WIN="$CTX_WIN"
+if [[ "${QWEN_LOCAL_COMPACT:-}" =~ ^[0-9]+$ ]] && [ "$QWEN_LOCAL_COMPACT" -ge 32768 ] && [ "$QWEN_LOCAL_COMPACT" -lt "$CTX_WIN" ]; then
+  COMPACT_WIN="$QWEN_LOCAL_COMPACT"
+fi
+echo "🗜 자동 압축 기준 $((COMPACT_WIN / 1024))K (모델 한도 $((CTX_WIN / 1024))K)"
+
+# ── 검사 모델(Granite Guardian · gpu1 ollama) 연결 ────────────────────
+# [WHY 2026-12-06] guard.py 3단계 = Granite Guardian 4.1 8B(명령 50개 비교에서 거부 17/17, Qwen4 11/17 · 노트 1q31qf).
+#   ollama 는 평소 내려 둔다(사용자) ⇒ 여기서 띄우고, KEEP_ALIVE 5분 뒤 모델은 스스로 내려간다. GPU 빌드 = ~/ollama-new.
+#   ⚠ /usr/local/bin/ollama(시스템 설치)는 GPU 를 못 잡아 CPU 로 돈다(실측 한 번 7초) — 쓰지 말 것.
+GPORT="${QWEN_LOCAL_GUARD_PORT:-18434}"
+gup() { curl -sf -m 3 "http://127.0.0.1:$GPORT/api/version" >/dev/null 2>&1; }
+if [ -n "$GATE" ]; then
+  :  # 관문이 검사 모델을 맡는다 — 관문을 못 쓰는 명령 하나만 아래 중계(18443)로 직접 묻는다
+elif ! gup; then
+  lsof -nP -iTCP:"$GPORT" -sTCP:LISTEN >/dev/null 2>&1 || \
+    ssh -fN -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ControlMaster=no -o ControlPath=none \
+      -L "$GPORT:127.0.0.1:11434" "$M_gpu1_SSH" </dev/null >>"${TMPDIR:-/tmp}/qwen-local-tunnel.log" 2>&1   # 위 Basalt 터널과 같은 이유
+  gup || ssh "$M_gpu1_SSH" 'curl -sf -m 3 127.0.0.1:11434/api/version >/dev/null || { (exec setsid nohup env OLLAMA_KEEP_ALIVE=5m OLLAMA_NUM_PARALLEL=2 OLLAMA_HOST=127.0.0.1:11434 ~/ollama-new/bin/ollama serve) > ~/ollama-serve.log 2>&1 < /dev/null & } ; sleep 3'
+  for _ in $(seq 1 15); do gup && break; sleep 1; done
+  gup || { echo "❌ 검사 모델(ollama)에 닿지 못했다 — 회색 명령은 전부 «확인»으로 넘어간다" >&2; }
+fi
+# [WHY 2026-12-10] Granite 도 중계(18443 → 직접 18436 · 끊기면 cloudflared 18434) — 명령 하나 판정 1.53초 → 0.65초(실측).
+if [ -z "${QWEN_LOCAL_GUARD_PORT:-}" ] && [ "${QWEN_LOCAL_DIRECT:-1}" != 0 ] && "$ROOT/hosts/mac-relay" start >/dev/null 2>&1 \
+   && curl -sf -m 3 "http://127.0.0.1:18443/api/version" >/dev/null 2>&1; then GPORT=18443; fi
+if [ -n "$GATE" ]; then echo "✅ 검사 모델 = 관문(gpu1 ollama · 응답과 함께 미리 판정)"; else gup && echo "✅ 검사 모델 granite4.1-guardian (ollama :$GPORT)"; fi
+# [WHY 2026-12-10] 사용자 «granite 개선» — 맥 로컬 검사 서버(hosts/mac-guard · 같은 GGUF · llama-server)를 먼저 쓴다(터널 왕복 없음).
+#   guard.py 가 :18435 에 먼저 묻고 못 닿으면 위 gpu1 터널로 넘어간다. 맥 예비 Qwen(mac-llm)이 떠 있으면 mac-guard 는 메모리 때문에
+#   스스로 안 뜬다(exit 3) — 그때도 판정은 gpu1 로. 기본 꺼짐: 실측(2026-12-10) 맥이 명령당 1.92초로 gpu1 터널(1.57초)보다 느렸다.
+#   켜려면 QWEN_LOCAL_MAC_GUARD=1 (guard.py 에 주소를 넘긴다).
+if [ "${QWEN_LOCAL_MAC_GUARD:-0}" = 1 ] && [ -x "$ROOT/hosts/mac-guard" ]; then
+  "$ROOT/hosts/mac-guard" start >/dev/null 2>&1 && export QWEN_LOCAL_GUARD_LOCAL_URL="http://127.0.0.1:18435" && echo "✅ 검사 모델(맥 로컬 · llama-server :18435) — 못 닿으면 gpu1"
+fi
+
+# ── 설정 합치기: 정책 파일(.local_llm/settings.json) + 고정 설정(훅·플러그인) + 프로젝트 훅 + 비밀 파일 절대경로 ───────────
+# [WHY 2026-12-10] 권한·샌드박스 목록의 정본은 `$ROOT/.local_llm/settings.json` 하나다(분류기 guard.py · 원격 중계도 같은 파일을 읽는다).
+#   🔴 읽는 곳 = «이 런처가 있는 저장소($ROOT)» — Qwen 워크트리의 사본이 아니다. 파일이 없거나 깨졌거나 정규식이 안 컴파일되면 기동을 거부한다(fail-loud).
+# [WHY 2026-12-11] 샌드박스 밖 런처의 임시 파일(샌드박스 프로필·설정·중계 출력)은 모델이 쓸 수 없는 곳에 둔다 — TMPDIR 은
+#   모델 쓰기 범위(실행 폴더 tmp/ · /private/var/folders)라, 런처가 만든 뒤 sandbox-exec·claude 가 읽기 전에 바꿔치기하면
+#   샌드박스 규칙 자체를 모델이 정한다. qwen-local/.priv(0700)는 어느 샌드박스의 쓰기 범위에도 없다(실행 폴더·워크트리 밖).
+PRIV="$QBASE/.priv"; mkdir -p -m 700 "$PRIV"
+SETTINGS="$(mktemp "$PRIV/qwen-local-settings.XXXXXX")"; mv "$SETTINGS" "$SETTINGS.json"; SETTINGS="$SETTINGS.json"  # 확장자 .json 유지(예전과 같은 꼴)
+PGDIR=""
+trap 'rm -f "$SETTINGS"; qwen_relays_stop; true' EXIT
+# 메모리 = 본 저장소 경로로 매겨진다(워크트리에서 돌아도 같은 곳) — 읽기만 허용한다(사용자 2026-12-06 「읽기만」).
+MAIN="$(cd "$(git -C "$TARGET" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
+MEMDIR="$HOME/.claude/projects/$(printf '%s' "$MAIN" | tr '/' '-')/memory"
+# 작업 폴더 — 기본은 이 저장소. 스튜디오·bin/qwen-local-task 는 실행마다 만든 워크트리를 QWEN_LOCAL_WORKDIR 로 준다(같은 저장소의 워크트리여야 한다).
+WORKDIR="${QWEN_LOCAL_WORKDIR:-$TARGET}"
+[ "$(cd "$(git -C "$WORKDIR" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)" = "$MAIN" ] || { echo "❌ QWEN_LOCAL_WORKDIR 가 이 저장소의 워크트리가 아니다: $WORKDIR" >&2; exit 1; }
+# [WHY 2026-12-10] «실행마다 폴더 하나»(사용자 결정) — 스튜디오가 QWEN_LOCAL_RUN_ROOT=<…/qwen-local/sandbox/<id>> 를 준다.
+#   폴더 안: <대상 이름>/(작업 폴더 = QWEN_LOCAL_WORKDIR) · tmp/(TMPDIR). 백그라운드 로그는 밖(runs/<id>.bg — 샌드박스 밖 프로세스가 쓰고 읽는다).
+#   🔴 Bash 도구의 TMPDIR 은 Claude Code 가 자기 값으로 덮어쓴다(2.1.286 번들 실측): 샌드박스 자식 env =
+#   `CLAUDE_CODE_TMPDIR||CLAUDE_TMPDIR||/tmp/claude` + per-uid 디렉토리(/tmp/claude-<uid>)가 기본값. 덮어쓰기 키
+#   CLAUDE_CODE_TMPDIR 는 «~30 바이트 이하» 경로에서만 자식에 적용된다(AF_UNIX 소켓 104자 한도 — 길면 «child-process $TMPDIR
+#   falls back» 경고 + uds 소켓 기동 실패 위험) ⇒ 실행 폴더 경로(~84바이트)는 한도를 넘어 설정하지 않는다(공유 디렉토리로 폴백).
+#   그래서 여기서 주는 것: ① claude 자기 프로세스 env 에 TMPDIR=<root>/tmp ② --add-dir <root>(Read/Edit 범위 = 실행 폴더 전체)
+#   ③ sandbox.filesystem.allowWrite += <root>(쓰기 = 실행 폴더 전체) ④ denyRead: 다른 실행의 폴더(sandbox/<다른 id> · 옛 wt/)·
+#   다른 세션의 작업 출력 폴더(/private/tmp/claude-<uid> 의 -Users-*·-private-*·s — 기동 시점 열거 · 이 cwd 의 디렉토리는 비움).
+#   QWEN_LOCAL_RUN_ROOT 없으면(CLI · qwen-local-task) 예전 동작 그대로.
+RUN_ROOT="${QWEN_LOCAL_RUN_ROOT:-}"
+OWN501=""
+if [ -n "$RUN_ROOT" ]; then
+  [ -d "$RUN_ROOT" ] || { echo "❌ QWEN_LOCAL_RUN_ROOT 가 폴더가 아니다: $RUN_ROOT" >&2; exit 1; }
+  mkdir -p "$RUN_ROOT/tmp"
+  export TMPDIR="$RUN_ROOT/tmp"
+  # Claude Code 의 per-cwd 디렉토리 이름 = cwd 경로의 /·. 를 - 로 바꾼 것(실측) — denyRead 에서 이 실행의 것을 비운다.
+  OWN501="$(printf '%s' "$WORKDIR" | tr '/.' '--')"
+  echo "📁 실행 폴더 $RUN_ROOT — TMPDIR=<root>/tmp · 쓰기=폴더 전체 · 다른 실행/세션 읽기 거부"
+fi
+# [WHY 2026-12-07] 사용자 「커밋까지도 qwen에게 맡겼으면」 — 워크트리가 `local/*` 브랜치일 때만 모델이 직접 커밋한다.
+#   커밋에 필요한 쓰기(그 워크트리 git 폴더 · 자기 브랜치 ref·.lock·reflog · objects)를 allowWrite 로 «명시»한다 — 지금 Claude Code 는
+#   이미 공통 .git 을 열어 두지만(아래 🔴), 그 거동에 기대지 않는다. 막을 곳은 아래 GIT_DENY(denyWrite)가 진다.
+#   검사 훅은 QWEN_LOCAL_GIT_COMMIT=1 일 때 경로를 지정한 git add·commit 을 허용한다(push·amend·--no-verify 는 계속 거부).
+#   본 저장소(main 작업 트리)에서 돌 때는 예전대로 — 커밋은 «확인».
+GIT_WRITE=""
+GIT_DENY=""
+# 🔴 실측(2026-12-07): 워크트리에서 돌면 Claude Code 샌드박스가 «원래» 본 저장소 공통 .git 의 ref 를 쓰게 둔다(.git/config·hooks 만 막음) —
+#   커밋 허용을 안 준 워크트리에서도 `git branch probe-four` 가 성공했다. 그래서 막을 곳을 denyWrite 로 박는다(허용 영역 안 거부):
+#   main ref(옮겨 두면 사람이 다음 main 푸시 때 배포된다) · 태그 · 원격 추적 ref · packed-refs · config/config.worktree(core.fsmonitor·hooksPath =
+#   사람이 그 폴더에서 돌리는 git 이 샌드박스 밖에서 실행) · hooks · info · objects/info(alternates).
+if [ "$WORKDIR" != "$MAIN" ]; then
+  GCOMMON="$(git -C "$WORKDIR" rev-parse --path-format=absolute --git-common-dir)"
+  GDIR="$(git -C "$WORKDIR" rev-parse --absolute-git-dir)"
+  GIT_DENY="$GCOMMON/config:$GCOMMON/config.worktree:$GCOMMON/hooks:$GCOMMON/info:$GCOMMON/objects/info:$GCOMMON/packed-refs:$GCOMMON/refs/heads/main:$GCOMMON/refs/heads/main.lock:$GCOMMON/refs/tags:$GCOMMON/refs/remotes:$GDIR/config.worktree"
+  BR="$(git -C "$WORKDIR" symbolic-ref --short -q HEAD || true)"
+  # [WHY 2026-12-10] 원격 중계 push 는 qwen/* 만 받는다 ⇒ 연속 실행 작업 브랜치 qwen/* 에서도 자기 ref 커밋을 연다(쓰기 범위는 같다: 자기 ref·objects).
+  if [[ "$BR" == local/* || "$BR" == qwen/* ]]; then
+    GIT_WRITE="$GCOMMON/objects:$GDIR:$GCOMMON/refs/heads/$BR:$GCOMMON/refs/heads/$BR.lock:$GCOMMON/logs/refs/heads/$BR"
+    echo "✍️  커밋 허용: 브랜치 $BR (자기 ref·objects 만 쓰기)"
+  fi
+fi
+DBSOCK=""; ROPSOCK=""
+# 유닉스 소켓 경로 104자 제한 ⇒ 짧게. /tmp 가 아니라 실경로 /private/tmp — Seatbelt 는 실경로로 맞춘다(/tmp 로 주면 connect 거부, 실측).
+[ -z "${QWEN_LOCAL_NO_DB:-}" ] && [ -n "$VA_DB_BROKER" ] && DBSOCK="/private/tmp/ql-db-$(openssl rand -hex 6).sock"
+# [WHY 2026-12-11] 원격 작업 중계 소켓(gpu2·gpu1 고정 동사) — DB 중계와 같은 이유로 /private/tmp 실경로 · 짧게. 끄기 QWEN_LOCAL_NO_REMOTE=1.
+[ -z "${QWEN_LOCAL_NO_REMOTE:-}" ] && [ -n "$VA_ROP_CORE" ] && ROPSOCK="/private/tmp/ql-rop-$(openssl rand -hex 6).sock"
+# 로컬 시험 DB(쓰기 가능 · docker 컨테이너) — 호출자(bin/qwen-local-task)가 런 전용 DB 이름을 QWEN_LOCAL_PG_DB 로 준다. 아래 «시험 DB 중계» 절.
+PGSOCK=""
+if [ -n "${QWEN_LOCAL_PG_DB:-}" ]; then
+  [[ "$QWEN_LOCAL_PG_DB" =~ ^[a-z][a-z0-9_]{0,50}$ ]] || { echo "❌ QWEN_LOCAL_PG_DB 이름이 이상하다: $QWEN_LOCAL_PG_DB" >&2; exit 1; }
+  PGDIR="/private/tmp/ql-pg-$(openssl rand -hex 4)"; mkdir -m 700 "$PGDIR"; PGSOCK="$PGDIR/.s.PGSQL.5432"
+fi
+# [WHY 2026-12-10] 백그라운드 작업(bin/agent-bg) — 스튜디오 서버가 QWEN_LOCAL_BG_TOKEN(실행마다 새로 발급)·QWEN_LOCAL_BG_SOCK(서버가 듣는
+#   유닉스 소켓)을 준다. 샌드박스는 루프백 TCP 를 막으므로(allowUnixSockets 목록만) agent-bg 는 이 소켓으로 서버에 말한다.
+#   소켓 경로는 here-문자열 밖(인자)으로 넘긴다 — 아래 socks 목록에 넣을 뿐, 설정 파일에는 쓰지 않는다.
+BGSOCK="${QWEN_LOCAL_BG_SOCK:-}"
+python3 - "$TARGET" "$LM/settings.json" "$SETTINGS" "$MEMDIR" "$GIT_WRITE" "$GIT_DENY" "$DBSOCK" "$PGSOCK" "${QWEN_LOCAL_WEB:-0}" "$ROPSOCK" "$BGSOCK" "$RUN_ROOT" "$OWN501" "$ROOT" "$CFG" "$VA_HOME_SECRETS" <<'PY'
+import glob, json, os, sys
+# root = 대상 저장소(main 체크아웃) · tool = vibe-ai 도구 자리 · cfg = 대상 설정 폴더(정책 settings.json)
+root, base, outp, memdir, gitw, gitd, dbsock, pgsock, web, ropsock, bgsock, runroot, own501, tool, cfg, homex = sys.argv[1:17]
+import copy, re
+try:  # 정책 파일 — 못 읽으면 기동 거부(빈 권한으로 돌지 않는다)
+    pol = json.load(open(os.path.join(cfg, "settings.json")))
+    tl = pol["tools"]
+    for sect in ("deny", "force_ask"):
+        assert pol["bash"][sect], f"bash.{sect} 가 비었다"
+        for r in pol["bash"][sect]:
+            re.compile(r["re"])
+    perm = {"defaultMode": tl["default_mode"], "deny": list(tl["deny"]), "allow": list(tl["allow"])}
+    assert perm["deny"] and perm["defaultMode"], "tools.deny/default_mode 가 비었다"
+    sandbox = copy.deepcopy(pol["sandbox"]["claude_code"])
+    webtools = list(tl["web_tools"]); memrules = tl["memory"]
+except Exception as e:
+    print(f"❌ 정책 파일({cfg}/settings.json) 오류 — 기동하지 않는다: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+    sys.exit(1)
+s = {"permissions": perm, "sandbox": sandbox}
+s.update(json.load(open(base))); s.pop("$comment", None)  # base = 훅·플러그인·공동저자(권한·샌드박스는 위 정책 파일이 쥔다)
+if web == "1":  # [WHY 2026-12-09] 스튜디오 Code 헤더 «인터넷» 켜짐 — WebFetch/WebSearch 거부만 풀고 나머지는 그대로(기본 0 = 예전대로 거부).
+    s["permissions"]["deny"] = [x for x in s["permissions"].get("deny", []) if x not in webtools]
+pf = os.path.join(root, ".claude/settings.json")
+proj = json.load(open(pf)) if os.path.exists(pf) else {}
+for ev, groups in (proj.get("hooks") or {}).items():          # 프로젝트 훅은 그대로 이어 붙인다(검사 훅 앞에)
+    s.setdefault("hooks", {}).setdefault(ev, [])
+    s["hooks"][ev] = groups + s["hooks"][ev]
+home = os.path.expanduser("~")
+deny = set()
+for pat in ("**/.env", "**/.env.*", "key/**", "**/*.pem", "**/*credential*"):
+    for p in glob.glob(os.path.join(root, pat), recursive=True):
+        if "/node_modules/" in p or "/.claude/worktrees/" in p or "/target/" in p or p.endswith(".example"):
+            continue
+        deny.add(p)
+deny.add(os.path.join(root, "key"))
+for d in (".ssh", ".aws", ".config/gh", ".pgpass", ".netrc", ".docker", ".kube", ".claude.json", ".claude/.credentials.json", *[x for x in homex.split(":") if x]):
+    deny.add(os.path.join(home, d))
+if runroot:  # [WHY 2026-12-10] «실행마다 폴더 하나» — 읽기 거부: 다른 실행의 실행 폴더·옛 워크트리 · 다른 세션의 작업 출력 폴더.
+    #   «부모를 막고 자기 것만 열기»는 Claude Code 샌드박스의 규칙 순서에 의존할 수 없어 ⇒ 기동 시점의 목록을 각각 거부한다.
+    qbase = os.path.dirname(os.path.dirname(runroot.rstrip("/")))  # $VIBE_AI_DATA/qwen-local
+    sb = os.path.join(qbase, "sandbox")
+    if os.path.isdir(sb):
+        for d in os.listdir(sb):
+            p = os.path.join(sb, d)
+            if os.path.isdir(p) and os.path.realpath(p) != os.path.realpath(runroot):
+                deny.add(p)  # 다른 실행의 실행 폴더 — 이 실행의 것만 비운다
+    if os.path.isdir(os.path.join(qbase, "wt")):
+        deny.add(os.path.join(qbase, "wt"))  # 옛 레이어 워크트리 — 새 실행 작업 폴더는 sandbox 아래라 절대 필요 없다
+    ct = "/private/tmp/claude-%d" % os.getuid()  # Claude Code per-uid 디렉토리(Bash TMPDIR) — Seatbelt 는 실경로로 맞춘다
+    if os.path.isdir(ct):
+        for d in os.listdir(ct):
+            # tmp*·bash-edit-diff·cache-break-state 같은 평탄 파일 = claude 자기 기반시설 — 비워 둔다(막으면 Bash 가 죽을 수 있다).
+            if d.startswith(("-Users-", "-private-")) and d != own501:
+                p = os.path.join(ct, d)
+                if os.path.isdir(p):
+                    deny.add(p)  # 다른 세션의 per-cwd·scratchpad 작업 폴더(이 cwd 의 것은 비움 — claude 가 자기 tasks 를 쓴다)
+        if os.path.isdir(os.path.join(ct, "s")):
+            deny.add(os.path.join(ct, "s"))
+fs = s["sandbox"].setdefault("filesystem", {})
+fs["denyRead"] = sorted(deny)
+fs["allowWrite"] = [os.path.join(home, p) for p in (".cargo/registry", ".cargo/git", ".cargo/.package-cache", ".bun/install/cache", ".npm/_cacache")]
+if gitw:  # 워크트리 모드 커밋(위 [WHY 2026-12-07])
+    fs["allowWrite"] += gitw.split(":")
+if runroot:  # [WHY 2026-12-10] «실행마다 폴더 하나» — 쓰기 = 실행 폴더 전체(<대상 이름>·tmp)
+    fs["allowWrite"] += [runroot]
+# 워크트리 모드: 공통 .git 의 위험한 곳은 쓰기 거부(위 🔴 실측) + 정책 폴더(본 저장소에서 직접 돌 때 모델이 정책을 고치지 못하게 — 2026-12-10)
+# [WHY 2026-12-11] + 대상 설정 폴더(vibe-ai 견본을 가리킬 수도 있다) · 도구 자리 전체(울타리 — 기본 거부지만 명시한다)
+fs["denyWrite"] = (gitd.split(":") if gitd else []) + sorted({os.path.join(root, ".local_llm"), cfg, tool})
+socks = [x for x in (dbsock, pgsock, ropsock, bgsock) if x]  # 읽기 전용 DB 중계 · 로컬 시험 DB 중계 · 원격 작업 중계 · 백그라운드 작업(스튜디오 서버) — 이 소켓들만
+if socks:
+    s["sandbox"]["network"]["allowUnixSockets"] = socks
+if os.path.isdir(memdir):  # 메모리: Read 만 허용, 편집은 거부(절대경로 규칙은 // 로 시작)
+    s["permissions"].setdefault("allow", []).extend(x.replace("{memdir}", memdir) for x in memrules["allow"])
+    s["permissions"]["deny"].extend(x.replace("{memdir}", memdir) for x in memrules["deny"])
+# 검사 훅은 «이 런처가 있는 저장소»의 guard.py 를 절대경로로 부른다 — 작업 폴더(워크트리)의 옛 사본이 아니라.
+for g in s["hooks"]["PreToolUse"]:
+    for h in g["hooks"]:
+        h["command"] = h["command"].replace("$VIBE_AI_HOME/guard/guard.py", os.path.join(tool, "guard/guard.py"))
+json.dump(s, open(outp, "w"), ensure_ascii=False, indent=1)
+print(f"🛡  설정: 비밀 경로 {len(deny)}개 읽기 거부 · 훅 {sum(len(g['hooks']) for v in s['hooks'].values() for g in v)}개")
+PY
+
+# ── 중계 3종 기동(샌드박스 밖) — bin/lib/qwen-relays.sh(정본 · bin/qwen-local-bg 와 한 곳) ───
+# 읽기 전용 DB · 원격 작업 · 시험 DB 소켓. WHY·경고는 조각 파일의 머리말에 있다.
+qwen_relays_start
+
+# ── 백그라운드 작업 환경(bin/agent-bg) — 스튜디오 서버가 준 소켓·토큰만 싣는다 ─────────────
+# [WHY 2026-12-10] 토큰은 경로에 — 이름에 TOKEN 이 든 변수는 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB 가 셸에서 지웠다(실측 · DB 중계와 같은 이유).
+BG_ENV=(); BG_OK=""
+if [ -n "${QWEN_LOCAL_BG_TOKEN:-}" ] && [ -n "$BGSOCK" ]; then
+  BG_ENV=(QWEN_LOCAL_BG="http://bg/$QWEN_LOCAL_BG_TOKEN" QWEN_LOCAL_BG_SOCK="$BGSOCK"); BG_OK=1
+  echo "🌙 백그라운드 작업 중계 $BGSOCK (bin/agent-bg · 스튜디오 서버)"
+fi
+
+# ── 덧붙일 시스템 프롬프트: 메모리 색인(읽기 전용) + 호출자(스튜디오)가 준 지시 ───────────
+# [WHY 2026-12-06] 워크트리에서 돌면 Claude Code 의 자동 메모리 경로(작업 폴더로 매겨짐)가 달라 메모리가 안 실린다 ⇒ 색인을 직접 싣는다.
+APPEND="$(QWEN_LOCAL_DB="$DBRO_OK" QWEN_LOCAL_PG="$PG_OK" QWEN_LOCAL_REMOTE="$ROP_OK" QWEN_LOCAL_BG="$BG_OK" python3 - "$MEMDIR" "$ROOT" <<'PY'
+import os, sys
+m = sys.argv[1]
+idx = os.path.join(m, "MEMORY.md")
+# [WHY 2026-12-07] 사용자와 나누는 말 = 한국어(AGENTS.md «User chat: Korean»). Qwen 은 영어로 생각하고 그대로 영어로 답하는 일이 잦았다(실측)
+#   — 생각(think)은 언어를 묶지 않고, 사용자에게 보이는 답·커밋 본문만 한국어로 못박는다. 터미널·스튜디오 둘 다 이 머리말을 탄다.
+# [WHY 2026-12-09] 스튜디오 Code 헤더 «한국어 고정» 끄면(QWEN_LOCAL_KOREAN=0) 이 머리말만 건너뛴다 — 기본 켬 = 예전대로.
+if os.environ.get("QWEN_LOCAL_KOREAN", "1") != "0":
+    print("# 답하는 말\n사용자에게 하는 답·보고·질문은 한국어로 짧게 쓴다(식별자·명령·경로·오류 문자열은 원문 그대로). 커밋 제목·본문도 한국어(type 접두어만 영어).\n")
+print("# 프로젝트 메모리 (읽기 전용)")
+print(f"메모리 폴더: {m}")
+print("아래는 색인(MEMORY.md)이다. 작업과 관련된 항목은 Read 도구로 그 토픽 파일을 읽고 따른다. 메모리 파일은 고치거나 만들지 않는다.")
+# [WHY 2026-12-11] 대상 전용 줄(문서 자리 · DB 읽기 · 원격 동사)은 대상 설정 vibe-ai.json 이 쥔다(bin/lib/target_cfg.py prompt).
+import subprocess
+sys.stdout.write(subprocess.run([sys.executable, "-I", os.path.join(sys.argv[2], "bin/lib/target_cfg.py"), "prompt"], capture_output=True, text=True, check=True).stdout)
+if os.environ.get("QWEN_LOCAL_BG"):
+    # [WHY 2026-12-10] 사용자 «백그라운드 작업» — 잡을 기다리는 sleep 루프는 턴을 붙잡는다(문맥·호스트 슬롯). bin/agent-bg 로 걸고 턴을 끝내면
+    #   스튜디오 서버가 작업이 끝난 시점에 «같은 실행(같은 세션)» 으로 이어 간다. 예문의 잡 상태(done·failed·cancelled·lost) = 잡 대기열 목록의 끝난 줄 모양.
+    r = sys.argv[2]
+    print(f"백그라운드 작업: `{r}/bin/agent-bg run --label <이름> -- <명령…>` — 등록하고 바로 돌아온다. 명령이 끝나면 같은 세션에서 결과(출력 끝 60줄)와 함께 다시 깨운다."
+          " 1분 넘게 기다리는 일(원격 잡 완료 대기·긴 빌드)은 sleep 루프 대신 이걸로 걸고 턴을 끝내라. status [id] · log <id> [--tail N] · stop <id>."
+          " «--» 뒤에는 명령 하나만 둔다 — `bash -c` 반복문(until … sleep)은 사람 승인으로 넘어가 무인 실행이 멈춘다.")
+# [WHY 2026-12-11] 사용자 «Qwen 이 자꾸 샌드박스 환경을 뒤진다». 막힌 것을 알아내려 실행 파일 strings · nc 포트 두드리기 · 다른 세션 폴더 ls ·
+#   http.server 를 시도했고(12-10 검사 기록), 대부분 Granite·샌드박스가 막았다. 울타리의 모양을 미리 알려 «찾아내는» 턴을 없앤다.
+print("# 샌드박스 (알고 시작한다 — 뒤지지 않는다)\n"
+      "- 쓰기: 이 작업 폴더(+ 그 git 브랜치)만. 다른 폴더·다른 실행·사람 세션 폴더·main 체크아웃은 쓰기 거부, 비밀 경로(~/.ssh 등)는 읽기도 거부.\n"
+      "- 네트워크: TCP 전부 막힘(localhost 포함 · 스튜디오·DB·LLM 포트 모두). 밖과 닿는 길은 위에 적힌 중계(DB 읽기 · 원격 작업 · 백그라운드)뿐 —"
+      " 그 밖의 길(소켓·포트·프록시)을 찾지 않는다.\n"
+      "- 명령 검사: 확정 허용(읽기 연쇄 · 작업 폴더 안 파일 작업 · 감사 스크립트) → 그 밖은 검사 모델 → 거부·확인. 거부되면 같은 일을 다른 모양으로"
+      " 다시 시도하지 말고, 읽기 명령(grep·sed -n·head)으로 바꾸거나 막힌 이유를 보고하고 멈춘다.\n"
+      "- 하지 않는 것: Claude Code·Basalt 실행 파일 들여다보기(strings·dd) · 포트 두드리기(nc·curl localhost) · 서버 띄우기(http.server 등) ·"
+      " 샌드박스 실행기 직접 실행 · .claude/ .local_llm/ 고치기. 울타리 자체(실행기·검사기·중계·정책)를 바꾸는 작업은 사람이 맡긴 경우에만 하고,"
+      " 그 커밋은 사람 검토 없이는 병합되지 않는다.\n")
+print()
+# [WHY 2026-12-07] 색인을 «제목+파일»로 줄여 싣는다(12.2k → 3.8k 토큰, 사용자 「줄여」). 설명 꼬리는 대부분 배포 핀·운영 상태라
+#   코딩 작업과 무관하고, 필요한 항목은 모델이 토픽 파일을 Read 로 연다. 원본 색인이 바뀌어도 여기서 매번 만든다(사본을 두지 않는다).
+import re
+def slim(text, width=48):
+    out = []
+    for l in text.splitlines():
+        m = re.match(r"^(\s*)- \*{0,2}\[(.+?)\]\(([^)]+)\)", l)
+        if m:
+            t = re.sub(r"\s+", " ", m.group(2)).strip()
+            out.append(f"{m.group(1)}- [{t[:width].rstrip() + '…' if len(t) > width else t}]({m.group(3)})")
+        elif l.startswith(("#", "하위", "  ·", "정본", "🔴")) or not l.strip():
+            out.append(l)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+print("(제목만 줄인 색인 — 항목의 자세한 내용은 그 파일을 Read 로 연다.)")
+print(slim(open(idx).read()) if os.path.exists(idx) else "(메모리 색인 없음)")
+PY
+)"
+[ -n "${QWEN_LOCAL_APPEND:-}" ] && APPEND="$APPEND
+
+$QWEN_LOCAL_APPEND"
+
+# ── 환경 비우기 + 실행 ─────────────────────────────────────────────────
+KEEP=(HOME USER LOGNAME SHELL TERM COLORTERM TERM_PROGRAM LANG LC_ALL LC_CTYPE TMPDIR VIBE_AI_HOME VIBE_AI_TARGET VIBE_AI_TARGET_CONFIG VIBE_AI_DATA)
+ENVV=()
+for k in "${KEEP[@]}" QWEN_LOCAL_APPROVAL_URL QWEN_LOCAL_RUN_ID QWEN_LOCAL_APPROVAL_SCOPE QWEN_LOCAL_GUARD_LOCAL_URL QWEN_LOCAL_RUN_ROOT; do [ -n "${!k:-}" ] && ENVV+=("$k=${!k}"); done
+# 커밋 허용 시: 검사 훅에 알리고, 자동 gc/maintenance 를 끈다(packed-refs 등 열지 않은 곳에 쓰려다 실패하므로).
+[ -n "$GIT_WRITE" ] && ENVV+=(QWEN_LOCAL_GIT_COMMIT=1 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false)
+# ⚠ 파일 편집 허용은 settings 의 allow Edit(./**) 가 맡는다 — CLAUDE_CODE_SUBPROCESS_ENV_SCRUB 가 켜지면 권한 모드가 default 로 강제돼
+#   acceptEdits(설정이든 명령줄이든)가 먹지 않는다(실측 2026-12-06: Write 가 «승인 대기»로 막혔다).
+# [WHY 2026-12-07] 맥락·생각 상한을 Basalt 에 맞춘다(실측 런 20261207-122740-79be): Claude Code 는 모르는 모델의 창을 200k 로 보고
+#   압축을 늦게 거는데 Basalt 는 --max-context 131072 였다(2026-12-10 → 1048576 · 이 두 값은 hosts/lib/basalt-args.sh 와 짝)(요청 113k 에서 한도 직전). 생각은 요청마다 11,984 토큰 상한을 자주 다 써서
+#   (초당 ~110 생성) 턴당 ~100초였다 — 프롬프트 읽기(초당 5~6천 · 앞부분 재사용 대부분)가 아니라 이게 병목이었다.
+# [WHY 2026-12-07] 자동 메모리 끔 — Claude Code 가 워크트리에서도 본 저장소의 MEMORY.md 를 스스로 싣는데(+12.6k 토큰), 위 APPEND 가
+#   같은 색인을 «읽기 전용» 지시와 함께 또 싣고 있었다(첫 요청 42k = 기본 15.1k + 자동 12.6k + APPEND 12.2k+). 하나만 남긴다:
+#   APPEND 쪽 — 자동 메모리는 «메모리에 써라» 지시까지 따라오고, 모델에게 메모리 쓰기는 주지 않는다.
+# [WHY 2026-12-10] 프로젝트 스킬(.claude/skills) — `--setting-sources user` 라 세션에 안 실렸다(실측: Skill 목록에 내장 13개뿐 · `Unknown skill: refactor-wiki`).
+#   프로젝트 설정을 통째로 열면 이 저장소의 Claude 용 훅·권한이 Qwen 에도 걸린다 ⇒ 스킬만 플러그인(.claude/local-model/skills-plugin ·
+#   skills = ../../skills 링크)으로 `--plugin-dir` 에 싣는다. 이름은 `<skills.plugin>:<스킬>` = 대상 이름(예 `vibe-ai:` — 예전엔 대상마다 짧은 별칭을 썼다)
+#   (실측: 대상 스킬 `refactor-wiki` 를 3턴에 불러 첫 세 단계를 정확히 요약).
+# [WHY 2026-12-11] 스킬 플러그인 — 대상 저장소의 .claude/skills 를 가리키는 플러그인을 기동마다 임시로 만든다(예전엔 저장소 안 링크 폴더).
+PLUGIN="$(mktemp -d "$PRIV/qwen-local-plugin.XXXXXX")"  # .priv — 아래 TMPDIR 이유와 같음(플러그인·스킬 링크를 모델이 바꿔치기하지 못하게)
+trap 'rm -f "$SETTINGS"; rm -rf "$PLUGIN"; qwen_relays_stop; true' EXIT
+mkdir -p "$PLUGIN/.claude-plugin"
+printf '{"name":"%s","description":"%s 프로젝트 스킬(%s) — vibe-ai bin/qwen-local 이 기동마다 만든다"}\n' "$VA_SKILLS_NAME" "$VA_NAME" "$VA_SKILLS_DIR" >"$PLUGIN/.claude-plugin/plugin.json"
+[ -d "$VA_SKILLS_DIR" ] && ln -s "$VA_SKILLS_DIR" "$PLUGIN/skills"
+cd "$WORKDIR"
+# [WHY 2026-12-10] Read/Edit 범위 = 실행 폴더 전체(--add-dir) — tmp 는 작업 폴더의 형제라 기본 범위(작업 폴더)에 없다.
+CC_ARGS=()
+[ -n "$RUN_ROOT" ] && CC_ARGS=(--add-dir "$RUN_ROOT")
+GATE_ENV=()
+[ -n "$GATE" ] && GATE_ENV=("ANTHROPIC_CUSTOM_HEADERS=x-vibe-guard: $GATE_PSHA" "QWEN_LOCAL_GATE_URL=$GATE" "QWEN_LOCAL_GATE_CONF=$GATE_TOKEN_FILE")
+# [WHY 2026-12-13] 사용자 «sleep 이 타임아웃 걸려 실패» — Bash 도구는 timeout 인자가 없으면 2분에 명령을 죽인다(exit 143). Qwen 은
+#   잡을 기다리며 그 인자를 자주 빠뜨렸다(실측: 시간 초과 5건 = 전부 timeout 없는 2분 넘는 sleep). 기본을 최대값(10분)과 같게 둔다 —
+#   한도일 뿐이라 빨리 끝난 명령은 바로 돌아온다. 원격 호출은 중계가 따로 끊는다(exec 110초 · wait 는 자기 한도).
+env -i ${ENVV[@]+"${ENVV[@]}"} ${GATE_ENV[@]+"${GATE_ENV[@]}"} ${DB_ENV[@]+"${DB_ENV[@]}"} ${ROP_ENV[@]+"${ROP_ENV[@]}"} ${BG_ENV[@]+"${BG_ENV[@]}"} \
+  PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  ANTHROPIC_BASE_URL="$LLM_BASE" \
+  ANTHROPIC_AUTH_TOKEN="$LLM_AUTH" \
+  ANTHROPIC_MODEL="$MODEL" \
+  ANTHROPIC_SMALL_FAST_MODEL="$MODEL" \
+  MAX_THINKING_TOKENS="$THINK_TOKENS" CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
+  ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL" \
+  ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL" \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL" \
+  CLAUDE_CODE_AUTO_COMPACT_WINDOW=$COMPACT_WIN \
+  CLAUDE_CODE_MAX_CONTEXT_TOKENS=$CTX_WIN \
+  CLAUDE_CODE_MAX_OUTPUT_TOKENS=16000 \
+  BASH_DEFAULT_TIMEOUT_MS=600000 \
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 \
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 DO_NOT_TRACK=1 \
+  QWEN_LOCAL_GUARD_URL="http://127.0.0.1:$GPORT" \
+  claude --model "$MODEL" --setting-sources user --settings "$SETTINGS" --strict-mcp-config --plugin-dir "$PLUGIN" --append-system-prompt "$APPEND" ${CC_ARGS[@]+"${CC_ARGS[@]}"} "$@"

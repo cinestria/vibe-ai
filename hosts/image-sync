@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# image-sync — 이미지 생성 서버(hosts/image/qwen-image-server.py + ming-image-worker.py)를 gpu1 ~/qwen-image/server.py 로 올리고, 떠 있으면 다시 띄운다.
+#
+# [WHY 2026-12-09] 서버 소스의 정본은 이 저장소다. gpu1 에 있는 다른 저장소 체크아웃에서 직접 돌리지 않는다 — 그 HEAD 에 다른 잡이
+#   묶여 있으면 서버를 고치려고 pull 할 때 대기 잡이 멈춘다. 그래서 파일 하나만 복사한다.
+#   서버는 systemd 사용자 서비스 <units>-image 가 돌린다(hosts/gpu1-services-install) ⇒ 파일을 바꾸면 그 유닛을 재시작한다.
+#   ssh 별칭 · <units> = ~/.config/vibe-ai/machine.json hosts.gpu1.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+eval "$(python3 -I "$(dirname "$0")/../bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — ssh 별칭·유닛 이름(M_*)
+scp -q "$ROOT/hosts/image/qwen-image-server.py" "$M_gpu1_SSH:qwen-image/server.py"
+# Ming 일꾼(별도 venv ~/ming-venv) — 주 서버가 model=ming 요청 때 띄운다
+scp -q "$ROOT/hosts/image/ming-image-worker.py" "$M_gpu1_SSH:qwen-image/ming-image-worker.py"
+ssh "$M_gpu1_SSH" "systemctl --user restart $M_gpu1_UNITS-image && echo '↻ $M_gpu1_UNITS-image 재시작'"
+echo "✔ gpu1 ~/qwen-image/server.py 갱신"
