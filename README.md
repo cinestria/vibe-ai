@@ -130,6 +130,13 @@ Finder 더블클릭도 된다 — `bin/run-vibe-ai-agentd.command`(데몬) · `b
 2. **브라우저 도구** — Playwright MCP 를 샌드박스로 감싸 미리보기 서버 한 포트만 열어 붙인다
    (실측: 포트 하나만 여는 Seatbelt 규칙 동작 · Chrome 은 `--no-sandbox` 로 그 안에서 뜸 · 웹 앱 본체 · 인터넷은 막힘).
 
+## 라이선스
+
+이 저장소의 코드 · 문서 = [MIT](LICENSE).
+
+모델 가중치 · 모델 서버(Basalt) · 그림 모델 코드 · SearXNG 는 이 저장소에 들어 있지 않다 — `hosts/` 의 설치기는 따로 받아 둔 것을 띄울 뿐이다.
+그것들은 각자의 라이선스를 따른다(예: Qwen-Image = 비상업 연구 라이선스 · MiniMax-H3-Image = 조건이 붙은 커뮤니티 라이선스 · Ming-Image = MIT). 쓰기 전에 각 배포처의 라이선스를 확인한다.
+
 ## 🔧 갱신 규칙
 
 단계가 끝나면 «다음 단계»를 그날의 사실로 고친다. 그 밖의 사실은 위키에 — [위키 갱신 규칙](docs/wiki/README.md#-갱신-규칙).
