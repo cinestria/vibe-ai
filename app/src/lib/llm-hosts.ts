@@ -44,7 +44,7 @@ export function modelOptionLabel(m: LlmModelInfo, name: (h: string) => string = 
 	if (m.ctx) parts.push(`${ctxText(m.ctx)} 컨텍스트`);
 	if (m.vision) parts.push('이미지');
 	if (own) parts.push(`${m.hosts!.map(name).join('·')} 전용`);
-	if (own && up !== null) parts.push(up ? '올라감' : '내려감(첫 요청 몇 분)');
+	if (own && up !== null) parts.push(up ? '올라감' : '내려감(첫 요청 십여 초)');
 	return parts.join(' · ');
 }
 

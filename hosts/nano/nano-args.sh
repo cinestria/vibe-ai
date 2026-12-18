@@ -11,10 +11,13 @@ NANO_BASALT_COMMIT='e013a79b3a598630784c716f058a0db1185e9f2e'   # v0.9.0
 NANO_HF_REPO='mistralai/NemoChonk-Nano-95B-A7B-Preview'
 NANO_HF_REV='734979ee6f2e51b194a223139ce58b00f7a6dde2'
 NANO_PACK='Mistral-5-Nano-Preview-MXFP4.basalt'
-# 서빙 인자 — 문맥 131072 = app llm-backend NANO_CTX · bin/llm-local CTX_WIN 과 같은 값. 샘플링 권장값(temperature 1 · top_p 1 ·
+# 서빙 인자 — 문맥 1048576 = app llm-backend NANO_CTX · bin/llm-local CTX_WIN 과 같은 값. 샘플링 권장값(temperature 1 · top_p 1 ·
 #   min_p 0.005)은 팩에 들어 있고 앱도 요청마다 보낸다. MTP 는 기본(--spec 4). --fit-max-tokens = Claude Code 의 max_tokens 32000 이
 #   맥락 끝에서 400 이 되지 않게 줄인다. --lazy 는 쓰지 않는다 — 유닛은 앱이 자리를 본 뒤 띄우므로 뜨자마자 올린다.
-NANO_MAX_LEN=131072
+# [WHY 2026-12-19] 사용자 «미스트랄5는 128k 컨텍스트 밖에 지원안해?» → «1M으로 올려 줘». 모델 학습 길이 = 1,048,576(params.json ·
+#   Basalt 상한). 128K 는 vLLM 때 KV 를 미리 잡아야 해서 정한 값이었다. Basalt 는 KV 가 위치당 약 6.4KB(1M 을 다 채워도 6.4GiB ·
+#   상태 201MiB/슬롯)이고 공용 풀이라 쓴 만큼만 잡는다. 대가 = 긴 프롬프트는 읽기가 느려진다(길수록 읽기 속도가 떨어짐).
+NANO_MAX_LEN=1048576
 # 유휴 내림 — 요청이 이만큼(초) 없으면 Basalt 가 무게를 내리고(--idle-unload), 유휴 타이머(nano-idle.sh)가 내려간 것을 보고 유닛을 끈다.
 NANO_IDLE_S=900
 NANO_ARGS=(

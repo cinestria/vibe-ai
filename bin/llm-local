@@ -188,7 +188,7 @@ elif [ "$NANO" = 1 ]; then echo "✅ Basalt@$LLM_NAME mistral-5-nano(MXFP4 전�
 echo "✅ Basalt@$LLM_NAME $(curl -s -m 3 -H "authorization: Bearer $LLM_AUTH" "$LLM_BASE/health" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("model"),"· 적재됨" if d.get("loaded") else "· 첫 요청 때 적재(~25초)")')"; fi
 # [WHY 2026-12-10] 문맥 창 = 호스트별(Basalt 1M · 맥 64K) — Claude Code 가 그 창에 맞춰 압축해야 서버가 요청을 거절하지 않는다.
 CTX_WIN=1048576; [ "$LLM_HOST" = mac ] && CTX_WIN=65536
-[ "$NANO" = 1 ] && CTX_WIN=131072   # = hosts/nano/nano-args.sh 의 NANO_MAX_LEN · llm-backend NANO_CTX
+[ "$NANO" = 1 ] && CTX_WIN=1048576   # = hosts/nano/nano-args.sh 의 NANO_MAX_LEN · llm-backend NANO_CTX
 # [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M» — 자동 압축 기준(QWEN_LOCAL_COMPACT · 스튜디오 Code 헤더)은
 #   모델 한도(CTX_WIN)와 따로 둔다: 한도는 그대로, «언제 대화를 요약하나»만 낮춘다. 한도를 넘는 값·이상한 값은 한도로.
 COMPACT_WIN="$CTX_WIN"

@@ -47,7 +47,7 @@ describe('hostOptionLabel', () => {
 describe('모델이 정하는 호스트(미스트랄 5 나노 = gpu2)', () => {
 	const models = [
 		{ name: 'qwen4-35b-a3b', ctx: 1048576, vision: true },
-		{ name: 'mistral-5-nano', ctx: 131072, vision: false, hosts: ['gpu2'] }
+		{ name: 'mistral-5-nano', ctx: 1048576, vision: false, hosts: ['gpu2'] }
 	];
 	it('Basalt 모델은 어느 호스트든', () => {
 		for (const v of ['auto', 'gpu1', 'gpu2', 'mac']) expect(hostAllowed(v, 'qwen4-35b-a3b', models)).toBe(true);
@@ -66,9 +66,9 @@ describe('모델이 정하는 호스트(미스트랄 5 나노 = gpu2)', () => {
 	it('선택지 글자', () => {
 		expect(modelOptionLabel(models[0])).toBe('qwen4-35b-a3b · NVFP4 · 1M 컨텍스트 · 이미지');
 		expect(modelOptionLabel(models[1], (h) => (h === 'gpu2' ? '둘째' : h), false)).toBe(
-			'mistral-5-nano · MXFP4 · 128K 컨텍스트 · 둘째 전용 · 내려감(첫 요청 몇 분)'
+			'mistral-5-nano · MXFP4 · 1M 컨텍스트 · 둘째 전용 · 내려감(첫 요청 십여 초)'
 		);
-		expect(modelOptionLabel(models[1], undefined, true)).toBe('mistral-5-nano · MXFP4 · 128K 컨텍스트 · gpu2 전용 · 올라감');
+		expect(modelOptionLabel(models[1], undefined, true)).toBe('mistral-5-nano · MXFP4 · 1M 컨텍스트 · gpu2 전용 · 올라감');
 	});
 });
 

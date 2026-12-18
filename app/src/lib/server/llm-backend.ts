@@ -503,7 +503,7 @@ export function pickLlm(
 //   타지 않고 gpu2 의 나노 서비스로 간다. 머신 설정 hosts.gpu2.nano(설치 폴더)가 없으면 이 모델은 없다.
 export const NANO_MODEL = 'mistral-5-nano'
 /** 나노 서비스의 문맥 한도 — hosts/nano/nano-args.sh 의 NANO_MAX_LEN 과 같은 값 */
-export const NANO_CTX = 131072
+export const NANO_CTX = 1048576
 export const isNanoModel = (m: unknown): boolean => m === NANO_MODEL
 export function nanoEnabled(): boolean {
 	try {
@@ -534,7 +534,7 @@ export async function nanoUp(): Promise<boolean> {
 }
 
 /** LLM 요청 한 번을 보낼 주소. Basalt 호스트 중 `pickLlm` 으로 고르고, 'mac' 이면 맥 예비(`hosts/mac-llm`)를 띄워 붙는다.
- *  model 이 나노면 gpu2 의 나노 서비스(필요하면 띄운다 — 몇 분). */
+ *  model 이 나노면 gpu2 의 나노 서비스(필요하면 띄운다 — 십여 초). */
 export async function llmBase(only: LlmHostChoice = 'auto', session?: string, model?: string): Promise<string> {
 	return (await pickHost(only, session, model)).base
 }

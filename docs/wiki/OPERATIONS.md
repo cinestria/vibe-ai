@@ -101,8 +101,8 @@ CLI `bin/llm-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/<
 | 자리 | 127.0.0.1:8095 — 관문 경로 `/nano`(gpu2 의 `<유닛 접두>-nano-fwd` 가 직결선 :18097 에서만 넘긴다 · `hosts/gate-install`). 관문이 없거나 관문 `/health` 의 `hosts` 에 `nano` 가 없으면(설치 뒤 `hosts/gate-install` 을 아직 안 돌림) 앱 · 실행기 모두 맥 ssh 터널 18097 로 간다 |
 | 켜기 · 내리기 | 유닛 `<유닛>-nano` 는 켜 두지 않는다 — 나노를 고른 첫 요청이 띄운다(앱 `llm-backend` · `bin/llm-local`). 뜨는 데 약 14초(무게 52GiB 4.7초) · 기다림 상한 2분. 15분 동안 요청이 없으면 Basalt 가 무게를 내리고(`--idle-unload 900`), 유휴 타이머 `<유닛>-nano-idle`(1분마다 · `hosts/nano/nano-idle.sh`)가 내려간(`/v1/models` status `unloaded`) 유닛을 끈다 |
 | 메모리 | 무게 52GiB(카드 50.5 · 램 1.5 · 전문가 전부 카드) + KV 공용 풀(대화가 쓴 만큼). 띄우기 전에 그 호스트의 **모델 자리 ≥ 80GB** 를 본다(Basalt 의 50GB 관문과 같은 장부) — 모자라면 띄우지 않고 사유를 보인다. 같은 호스트의 Qwen4 가 올라가 있으면 둘이 같이 쓰므로 자리가 모자라기 쉽다 |
-| 문맥 · 동시성 | `--max-context 131072`(128K) · `--max-running 4`(묶어 돈다) · MTP 추측 4토큰(기본) · `--fit-max-tokens` · `--vision dynamic` · 모델 이름 `--alias mistral-5-nano` |
-| 실측 | 한 요청 46~55 t/s(첫 토큰 0.2초 · 추측 수락 53~62%) · 동시 4 합계 87 t/s · `/v1/messages` 도구 호출 · 생각 블록 정상 · Claude Code 작은 과제 6턴 35초. 생각 단계 low · high · max(`none` → low · `medium` → high · `xhigh` → max). 2026-12-19 까지는 vLLM 포크 + GB10 패치였다(TRIED) |
+| 문맥 · 동시성 | `--max-context 1048576`(1M · 모델 학습 길이 · KV 는 위치당 약 6.4KB 공용 풀이라 쓴 만큼만) · `--max-running 4`(묶어 돈다) · MTP 추측 4토큰(기본) · `--fit-max-tokens` · `--vision dynamic` · 모델 이름 `--alias mistral-5-nano` |
+| 실측 | 한 요청 46~55 t/s(첫 토큰 0.2초 · 추측 수락 53~62%) · 동시 4 합계 87 t/s · `/v1/messages` 도구 호출 · 생각 블록 정상 · Claude Code 작은 과제 6턴 35초. 긴 문맥(숨긴 암호 찾기 · 2026-12-19): 16.5만 토큰 70초 · 91만 토큰 993초(읽기 평균 917 t/s · 길수록 느려진다) 둘 다 정답, 91만 토큰을 읽는 동안 호스트 메모리 사용 62 → 76GB. 생각 단계 low · high · max(`none` → low · `medium` → high · `xhigh` → max). 2026-12-19 까지는 vLLM 포크 + GB10 패치였다(TRIED) |
 | 생각 | 끌 수 없다(low · high · max) — 화면의 «끔» · low · medium → low, high → high(Chat `NANO_EFFORT` · Code `--effort` 같은 표 · 기본 low). 샘플링 = 권장값(temperature 1 · top_p 1 · min_p 0.005 · `llm-chat-run` `modelParams`) |
 
 ## 맥 예비 호스트
