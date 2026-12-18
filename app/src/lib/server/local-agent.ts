@@ -666,13 +666,19 @@ export function readOlder(id: string, before: number, limit: number): { from: nu
 	return { from, events: readRange(runDir(r), r.id, logOf(r), from, before) as Ev[] };
 }
 
-const STUDIO_PROMPT = (r: Run, pg?: boolean) =>
+// [WHY 2026-12-18] 출처 꼬리말 = 실제로 돈 모델 · 호스트(미스트랄 5 나노가 생겼다 — 예전엔 «qwen4 · gpu1» 고정이라 나노 실행 커밋의 출처가 틀렸다).
+export function generatedBy(model?: string, host?: string): string {
+	if (model === 'mistral-5-nano') return 'qwen-local (mistral-5-nano · gpu2 vLLM)';
+	return `qwen-local (${model || 'qwen4-35b-a3b'} · ${host === 'mac' ? 'mac oMLX' : `${host || 'gpu1'} Basalt`})`;
+}
+
+const STUDIO_PROMPT = (r: Run, pg?: boolean, by = generatedBy()) =>
 	[
 		'# 스튜디오 로컬 에이전트 규칙',
 		`- 너는 이 작업만을 위해 만든 git 워크트리(브랜치 ${r.branch}, origin/${M(r)} 에서 갈라짐)에서 일한다. 다른 세션은 이 폴더를 쓰지 않는다.`,
 		'- 작업 단위가 끝나면 네가 직접 커밋한다: `git add -- <경로…> && git commit -m "<type>: <한국어 제목>" -m "<한국어 본문>" -- <경로…>`.',
 		'  type 은 feat · fix · test · docs · refactor · perf · chore · style 중 하나(commit-msg 훅이 형식을 검사한다). 메시지는 -m 을 여러 번 쓴다 — $(…)·heredoc 은 막힌다.',
-		'  마지막 -m 은 `-m "Generated-By: qwen-local (qwen4-35b-a3b · gpu1 Basalt)"` 로 출처를 남긴다. Co-Authored-By 트레일러는 붙이지 않는다.',
+		`  마지막 -m 은 \`-m "Generated-By: ${by}"\` 로 출처를 남긴다. Co-Authored-By 트레일러는 붙이지 않는다.`,
 		'  git add -A · git add . · --amend · --no-verify · 다른 브랜치 만들기 · push · merge 는 막혀 있다. 푸시는 턴이 끝난 뒤 스튜디오가 한다.',
 		// [WHY 2026-12-12] 사용자 «이거 git commit 은 왜 걸리는 거지» — 커밋 앞에 확인용 반복문(for · $(…) · | · ||)을 이어 붙이자
 		//   «워크트리 커밋» 확정 허용(guard.py git_commit_chain)을 못 타고 검사 모델 → «git 이력 변경» 확정 확인으로 승인 카드가 떴다.
@@ -976,7 +982,7 @@ export async function startRun(opts: StartOpts): Promise<string> {
 	//   사용자가 헤더에서 호스트를 정하면(gpu1 · gpu2) 그곳만 — 자리가 없으면 다른 곳으로 넘기지 않고 사유로 거절한다.
 	//   워크트리를 만들기 «전에» 잡는다 — 거절된 지시가 빈 실행을 사이드바에 남기지 않게.
 	//   같은 실행의 다음 지시는 지난 턴의 호스트로 붙인다(자동일 때 — 접두 캐시 · `acquireLlm` 의 세션 고정).
-	const lease = await acquireLlm(opts.host ?? 'auto', opts.runId);
+	const lease = await acquireLlm(opts.host ?? 'auto', opts.runId, opts.model);
 	try {
 		return await startRunWith(repo, t, opts, lease);
 	} catch (e) {
@@ -1207,7 +1213,7 @@ function runTurn(
 		//   · 아니면 이 실행. 판정·기록은 검사 훅(guard/guard.py remembered_*)이 한다.
 		QWEN_LOCAL_APPROVAL_SCOPE: (r as { auto?: { chainId?: string } | null }).auto?.chainId || r.id,
 		QWEN_LOCAL_APPROVAL_URL: `${opts.origin}/api/agent/approval`,
-		QWEN_LOCAL_APPEND: STUDIO_PROMPT(r, !!r.pgdb),
+		QWEN_LOCAL_APPEND: STUDIO_PROMPT(r, !!r.pgdb, generatedBy(opts.model, lease.host)),
 		...(bgSock && bgToken ? { QWEN_LOCAL_BG_TOKEN: bgToken, QWEN_LOCAL_BG_SOCK: bgSock } : {}),
 		...(opts.model ? { QWEN_LOCAL_MODEL: opts.model } : {}),
 		...(opts.think ? { QWEN_LOCAL_THINK: opts.think } : {}),
@@ -1349,7 +1355,7 @@ function followTurn(repo: string, r: Run, release: () => void) {
 		saveMeta(r);
 		fs.rmSync(files.dir, { recursive: true, force: true });
 		try {
-			await commitPending(r, finalText, opts.prompt);
+			await commitPending(r, finalText, opts.prompt, generatedBy(opts.model, t.host));
 			await publish(repo, r, before);
 			await proposeDeploy(r, finalText);
 			proposeSchedules(r, finalText);
@@ -1439,7 +1445,7 @@ async function drainQueue(repo: string, r: Run, origin: string) {
 	saveMeta(r);
 	let lease: { host: string; release: () => void; bind: (s: string) => void };
 	try {
-		lease = await acquireLlm(item.host ?? 'auto', r.id);
+		lease = await acquireLlm(item.host ?? 'auto', r.id, item.model);
 	} catch (e) {
 		r.draining = false;
 		r.queue = [item, ...(r.queue ?? [])];
@@ -1554,20 +1560,20 @@ async function changedPaths(wt: string): Promise<string[]> {
 	return [...new Set(out)];
 }
 
-function commitMessage(finalText: string, prompt: string, id: string): string {
+function commitMessage(finalText: string, prompt: string, id: string, by = generatedBy()): string {
 	const m = finalText.match(/```commit\s*\n([\s\S]*?)```/);
 	let msg = m?.[1].trim() ?? '';
 	if (!COMMIT_RE.test(msg.split('\n')[0] ?? ''))
 		msg = `chore(local): ${prompt.split('\n')[0].slice(0, 60)}`;
-	return `${msg}\n\nGenerated-By: qwen-local (qwen4-35b-a3b · gpu1 Basalt)\nLocal-Run: ${id}\n`;
+	return `${msg}\n\nGenerated-By: ${by}\nLocal-Run: ${id}\n`;
 }
 
 /** 모델이 커밋하지 않고 남긴 변경 — 서버가 대신 커밋한다(확인 명령 전에: 판정 대상 = 커밋된 트리). */
-async function commitPending(r: Run, finalText: string, prompt: string) {
+async function commitPending(r: Run, finalText: string, prompt: string, by?: string) {
 	const files = await changedPaths(r.wt);
 	if (!files.length) return;
 	const msgFile = path.join(os.tmpdir(), `qwen-local-msg-${r.id}.txt`);
-	fs.writeFileSync(msgFile, commitMessage(finalText, prompt, r.id));
+	fs.writeFileSync(msgFile, commitMessage(finalText, prompt, r.id, by));
 	try {
 		await exec(['add', '--', ...files], r.wt);
 		// [WHY 2026-12-10] 충돌 해결 턴(mergeToMain → resolveConflictWithQwen)은 병합 진행 중이라 경로 지정 커밋이 거부된다

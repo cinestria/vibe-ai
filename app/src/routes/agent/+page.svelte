@@ -35,6 +35,9 @@
 		KOREAN_ONLY,
 		LLM_HOSTS,
 		hostOptionLabel,
+		hostAllowed,
+		hostForModel,
+		modelOptionLabel,
 		prefs,
 		loadPrefs,
 		savePrefs,
@@ -133,7 +136,7 @@
 	const foldOpen = new SvelteMap<number, boolean>();
 	let ctrl: AbortController | null = null;
 	// [WHY 2026-12-09] 헤더 모델 목록 = Chat 과 같은 출처(Basalt /api/llm/status). 못 닿으면 저장된 모델만 보인다.
-	let llmModels = $state<{ name: string; ctx: number | null; vision: boolean }[]>([]);
+	let llmModels = $state<{ name: string; ctx: number | null; vision: boolean; hosts?: string[] }[]>([]);
 	const modelOptions = $derived(
 		llmModels.length
 			? llmModels
@@ -813,12 +816,15 @@
 	// [WHY 2026-12-10] 맥 예비(hosts/mac-llm)는 올라감/내려감만 있다 — 같은 응답의 macUp(조회는 /health 2초, 띄우지 않는다).
 	let llmHosts = $state<LlmHostState[]>([]);
 	let macUp = $state<boolean | null>(null);
+	// [WHY 2026-12-18] 미스트랄 5 나노가 지금 떠 있나(null = 이 머신 묶음에 없음) — 모델 선택지 «올라감»/«내려감»
+	let nanoUp = $state<boolean | null>(null);
 	async function loadHosts() {
 		try {
 			const r = await fetch('/api/llm/status');
 			const j = r.ok ? await r.json() : null;
 			if (j?.hosts) llmHosts = j.hosts;
 			if (typeof j?.macUp === 'boolean') macUp = j.macUp;
+			if (j && 'nanoUp' in j) nanoUp = j.nanoUp;
 			return j;
 		} catch {
 			return null;
@@ -1045,23 +1051,23 @@
 				aria-label="작업 호스트"
 				title="Qwen4 를 돌릴 머신 — 다음 지시부터 적용. 자동 = 놀고 있거나 잡 예산 여유가 큰 쪽"
 			>
-				{#each LLM_HOSTS as h (h.v)}<option value={h.v}
+				{#each LLM_HOSTS as h (h.v)}<option value={h.v} disabled={!hostAllowed(h.v, prefs.model, modelOptions)}
 						>{hostOptionLabel(h.v, h.v === 'auto' ? autoOptionText : hostName(h.label), llmHosts, macUp)}</option
 					>{/each}
 			</select>
+			<!-- [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 전용: 고르면 작업 호스트가 gpu1 · 맥이면 자동으로 돌린다. -->
 			<select
 				bind:value={prefs.model}
-				onchange={() => savePrefs()}
+				onchange={() => {
+					prefs.llmHost = hostForModel(prefs.llmHost, prefs.model, modelOptions) as typeof prefs.llmHost;
+					savePrefs();
+				}}
 				disabled={!modelOptions.length}
 				aria-label="모델"
 				title="에이전트 모델 — 다음 지시부터 적용"
 			>
 				{#each modelOptions as m (m.name)}
-					<option value={m.name}
-						>{m.name}{m.ctx ? ` · NVFP4 · ${Math.round(m.ctx / 1024)}K 컨텍스트` : ''}{m.vision
-							? ' · 이미지'
-							: ''}</option
-					>
+					<option value={m.name}>{modelOptionLabel(m, hostName, nanoUp)}</option>
 				{/each}
 			</select>
 			<select

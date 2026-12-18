@@ -5,7 +5,7 @@
  *   검사 · 준비 · 왕복 루프를 이 모듈로 옮겼다(내용은 그대로 — 머리 주석 = `routes/api/llm/chat/+server.ts`).
  *   사건: {t:'think',v} · {t:'text',v} · {t:'tool',id,name,args} · {t:'image',id,image} · {t:'tool_done',id,ok,summary,shots?} · {t:'stat',tokens,tps,rounds}.
  */
-import { hostChoice, LlmUnavailable, forgetReachable, hasModel, llmBase, markReachable, svcFetch, type LlmHostChoice } from './llm-backend.ts';
+import { hostChoice, isNanoModel, LlmUnavailable, forgetReachable, hasModel, llmBase, markReachable, svcFetch, type LlmHostChoice } from './llm-backend.ts';
 import { UPLOAD_REF_RE, resolveImage } from './llm-uploads.ts';
 import { hostLabel } from './machine.ts';
 import { TOOL_DEFS, runTool } from './llm-tools.ts';
@@ -25,6 +25,14 @@ export class ChatReqError extends Error {
 
 // 화면 값 → Basalt reasoning_effort. 'false' 는 ollama 때 저장된 값(생각 끔)을 그대로 받는다.
 const EFFORT: Record<string, string> = { false: 'none', none: 'none', low: 'low', medium: 'medium', high: 'high' };
+// [WHY 2026-12-18] 미스트랄 5 나노 — 생각을 끌 수 없고 단계는 low · high · max 뿐(모델 카드). 끔·low → low · medium·high → high.
+//   샘플링은 카드 권장값(temperature 1 · top_p 1 · min_p 0.005) — top_p 를 낮추면 끝없는 생성이 잦다(카드 경고).
+export const NANO_EFFORT: Record<string, string> = { false: 'low', none: 'low', low: 'low', medium: 'high', high: 'high' };
+export function modelParams(model: string, think: string): Record<string, unknown> {
+	// stream_options — vLLM 은 Basalt 의 timings 가 없다: 끝 조각의 usage 로 토큰을 센다(속도 = 첫 조각~끝 조각 시간)
+	if (isNanoModel(model)) return { reasoning_effort: NANO_EFFORT[think] ?? 'high', temperature: 1.0, top_p: 1.0, min_p: 0.005, stream_options: { include_usage: true } };
+	return { reasoning_effort: EFFORT[think] };
+}
 const IMG_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGES = 8;
 const MAX_IMAGE_CHARS = 12_000_000; // base64 ≈ 9MB
@@ -119,7 +127,7 @@ export async function prepareChat(req: ChatReq): Promise<Prepared> {
 	let base = '';
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			base = await llmBase(host, session);
+			base = await llmBase(host, session, model);
 			if (!(await hasModel(base, model))) throw new ChatReqError(`${hostLabel('gpu1')} 에 없는 모델이다: ${model}`, 400);
 			break;
 		} catch (e) {
@@ -190,16 +198,16 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 			body: JSON.stringify({
 				model,
 				stream: true,
-				reasoning_effort: EFFORT[think],
+				...modelParams(model, think),
 				messages: convo,
 				...(tools.length ? { tools, tool_choice: lastRound ? 'none' : 'auto' } : {})
 			}),
 			signal
 		}).catch((e) => {
 			forgetReachable();
-			throw new Error(`Basalt 요청 실패: ${(e as Error).message}`);
+			throw new Error(`${isNanoModel(model) ? '나노' : 'Basalt'} 요청 실패: ${(e as Error).message}`);
 		});
-		if (!r.ok || !r.body) throw new Error(`Basalt ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
+		if (!r.ok || !r.body) throw new Error(`${isNanoModel(model) ? '나노' : 'Basalt'} ${r.status}: ${(await r.text().catch(() => '')).slice(0, 300)}`);
 		markReachable();
 
 		const calls: ToolCall[] = [];
@@ -208,6 +216,8 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 		const reader = r.body.getReader();
 		const dec = new TextDecoder();
 		let buf = '';
+		let firstAt = 0;
+		let lastAt = 0;
 		for (;;) {
 			const { value, done } = await reader.read();
 			if (done) break;
@@ -224,7 +234,13 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 				if (ev.error) throw new Error(ev.error.message ?? String(ev.error));
 				const ch = ev.choices?.[0];
 				const d = ch?.delta ?? {};
-				if (d.reasoning_content) emit({ t: 'think', v: d.reasoning_content });
+				if (ch) {
+					lastAt = Date.now();
+					firstAt ||= lastAt;
+				}
+				// Basalt = reasoning_content · vLLM(나노) = reasoning
+				const th = d.reasoning_content ?? d.reasoning;
+				if (th) emit({ t: 'think', v: th });
 				if (d.content) {
 					text += d.content;
 					emit({ t: 'text', v: d.content });
@@ -239,6 +255,10 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 				if (ev.timings) {
 					tokens += ev.timings.predicted_n ?? 0;
 					genMs += ev.timings.predicted_ms ?? 0;
+				} else if (ev.usage?.completion_tokens) {
+					// vLLM(나노) — 끝 조각의 usage · 시간은 첫 조각부터(프리필 제외에 가깝게)
+					tokens += ev.usage.completion_tokens;
+					genMs += Math.max(0, lastAt - firstAt);
 				}
 			}
 		}

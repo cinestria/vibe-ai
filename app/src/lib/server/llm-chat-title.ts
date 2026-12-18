@@ -1,4 +1,4 @@
-import { forgetReachable, llmBase, markReachable, svcFetch, type LlmHostChoice } from './llm-backend'
+import { forgetReachable, isNanoModel, llmBase, markReachable, svcFetch, type LlmHostChoice } from './llm-backend'
 import type { LoggedMsg } from './llm-chat-log'
 
 /**
@@ -40,22 +40,26 @@ export function cleanTitle(raw: string): string {
 	return t.length > 40 ? t.slice(0, 40).trimEnd() : t
 }
 
+// [WHY 2026-12-18] 미스트랄 5 나노 대화는 나노에게 — 생각을 끌 수 없어(low 가 최소) 생각 몫까지 토큰을 더 준다(실측 짧은 답에 생각 ~50토큰).
+export function titleParams(model: string): Record<string, unknown> {
+	if (isNanoModel(model)) return { reasoning_effort: 'low', max_tokens: 600, temperature: 1.0, top_p: 1.0, min_p: 0.005 }
+	return { reasoning_effort: 'none', max_tokens: 60, temperature: 0.3 }
+}
+
 /** Qwen4 에게 제목을 받는다 — 대화를 돌린 호스트로(session = 대화 id 로 붙은 호스트 · 지정 호스트면 그곳). 실패 = ''. */
 export async function makeTitle(
 	src: { question: string; answer: string },
 	opt: { model: string; host: LlmHostChoice; session: string }
 ): Promise<string> {
 	try {
-		const base = await llmBase(opt.host, opt.session)
+		const base = await llmBase(opt.host, opt.session, opt.model)
 		const r = await svcFetch(`${base}/v1/chat/completions`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
 				model: opt.model,
 				stream: false,
-				reasoning_effort: 'none',
-				max_tokens: 60,
-				temperature: 0.3,
+				...titleParams(opt.model),
 				messages: [
 					{ role: 'system', content: SYSTEM },
 					{ role: 'user', content: `[첫 질문]\n${src.question}\n\n[답]\n${src.answer}` }

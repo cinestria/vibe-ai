@@ -93,6 +93,19 @@ CLI `bin/qwen-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/
   고친다(실행 시작 때 자동 · 비밀번호 불필요). 그동안은 중계가 터널로 보낸다.
 - `hosts/mac-wg status` = 핸드셰이크 · WireGuard 쪽 포트.
 
+## gpu2 미스트랄 5 나노
+
+| 항목 | 지금 어떻게 도나 |
+| :--- | :--- |
+| 무엇 | Mistral 의 vLLM 포크(`Mistral5-NemoChonk-Preview` 고정 커밋) + GB10 패치 + 무게 `mistralai/NemoChonk-Nano-95B-A7B-Preview`(고정 판 · 63GB). 판 · 인자 정본 = `hosts/nano/nano-args.sh` · 설치 = `hosts/gpu2-nano-install`(멱등 · 설치 폴더 = `machine.json` `hosts.gpu2.nano` — 이 키가 없으면 앱 · 실행기에 나노가 없다) |
+| GB10 에서 뜨게 한 것 | ① 패치(`hosts/nano/vllm-gb10.patch`): MXFP4 전문가 → Humming 경로(실행 중 sm_121a 로 컴파일) · 희소 MQA → Triton ② `_C` · `_moe_C` 를 gpu2 의 nvcc 13.0 으로 다시 빌드(미리 빌드본의 PTX 를 드라이버 CUDA 13.0 이 못 읽는다) ③ 선형층 `linear_backend=humming` · 비전 인코더 `--mm-encoder-attn-backend TORCH_SDPA`(FA2 를 비켜 간다) ④ Triton 런처용 Python 헤더 = 우분투 `python3.12-dev` 패키지를 설치 폴더에 풀어 씀(sudo 없음) |
+| 자리 | 127.0.0.1:8095 — 관문 경로 `/nano`(gpu2 의 `<유닛 접두>-nano-fwd` 가 직결선 :18097 에서만 넘긴다 · `hosts/gate-install`). 관문이 없거나 관문 `/health` 의 `hosts` 에 `nano` 가 없으면(설치 뒤 `hosts/gate-install` 을 아직 안 돌림) 앱 · 실행기 모두 맥 ssh 터널 18097 로 간다 |
+| 켜기 · 내리기 | 유닛 `<유닛>-nano` 는 켜 두지 않는다 — 나노를 고른 첫 요청이 띄운다(앱 `llm-backend` · `bin/qwen-local`). 뜨는 데 약 2분(무게 58GiB 적재 · 컴파일) · 기다림 상한 10분. 유휴 타이머 `<유닛>-nano-idle`(1분마다 · `hosts/nano/nano-idle.sh`)가 15분 동안 요청이 없으면 내린다(vLLM `/metrics` 의 도는 · 기다리는 · 끝난 요청 수) |
+| 메모리 | `--gpu-memory-utilization 0.62` — 무게 58.4GiB + KV 13.7GiB + 그래프 · 활성화 ≈ 75GiB. 띄우기 전에 그 호스트의 **모델 자리 ≥ 80GB** 를 본다(Basalt 의 50GB 관문과 같은 장부) — 모자라면 띄우지 않고 사유를 보인다. 같은 호스트의 Basalt 가 올라가 있으면 둘이 같이 쓰므로 자리가 모자라기 쉽다 |
+| 문맥 · 동시성 | `--max-model-len 131072`(128K) · `--max-num-seqs 4` · MTP 추측 3토큰 |
+| 실측 | 생성 초당 약 30토큰(CUDA 그래프 · 생각 포함 3000토큰 102초) · 짧은 질문 6초 · `/v1/messages` 도구 호출 · 스트리밍 · 생각 블록 정상 · Chat 웹 검색 → 페이지 읽기 → 답 33초 · 그림 입력(비전 인코더) 정상 · Claude Code 읽기 과제 27초. Chat 의 토큰 · 속도 표시 = 끝 조각 `usage`(`stream_options.include_usage`) |
+| 생각 | 끌 수 없다(low · high · max) — 화면의 «끔» · low → low, medium · high → high. 샘플링 = 권장값(temperature 1 · top_p 1 · min_p 0.005 · `llm-chat-run` `modelParams`) |
+
 ## 맥 예비 호스트
 
 | 항목 | 지금 어떻게 도나 |
@@ -148,9 +161,10 @@ gpu1 서비스 = Cloudflare Access 뒤(서비스 토큰) · 그림·대화 = R2(
 | 호스트 이름 · 주소 · 유닛 이름 | 문서가 아니라 `~/.config/vibe-ai/machine.json`(견본 `local.example/machine.json`) |
 | 관문 포트 · 길 | 맥 ↔ 원격 경로 절 + GATE |
 | 맥 예비(인자 · 유휴 · 실측) | 맥 예비 호스트 절 — `hosts/mac-llm` 머리말 |
+| 나노(판 · 인자 · 패치 · 유휴) | gpu2 미스트랄 5 나노 절 — 정본 `hosts/nano/nano-args.sh` |
 | 그림 · 영상 · 배포본 운영 | 그림 · 영상 · 배포본 절 |
 | 실행 폴더 구조(sandbox/<id> · 권한) | 실행 폴더 구조 절 — `app/src/lib/server/local-agent-paths.ts` |
 
 정본 코드 경로: `hosts/lib/basalt-args.sh` · `hosts/gpu1-services-install` · `hosts/gpu2-llm-install` ·
-`hosts/mac-llm` · `hosts/mac-wg` · `bin/qwen-local` · `app/src/lib/server/host-budget.ts` ·
+`hosts/gpu2-nano-install` · `hosts/nano/` · `hosts/mac-llm` · `hosts/mac-wg` · `bin/qwen-local` · `app/src/lib/server/host-budget.ts` ·
 `app/src/lib/server/llm-backend.ts` · `app/src/lib/server/machine.ts` · `app/src/lib/server/local-agent-paths.ts`

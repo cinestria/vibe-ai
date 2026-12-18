@@ -26,6 +26,7 @@ export const variables = defineEnvVars({
 	// 모델 서버 주소 — 주면 터널·원격 기동을 스스로 하지 않는다(lib/server/llm-backend.ts SERVICES)
 	GPU1_LLM_URL: { ...opt, description: 'gpu1 Basalt(Qwen4) 주소' },
 	GPU2_LLM_URL: { ...opt, description: 'gpu2 Basalt(Qwen4) 주소' },
+	NANO_LLM_URL: { ...opt, description: 'gpu2 미스트랄 5 나노(vLLM) 주소' },
 	IMAGE_URL: { ...opt, description: 'gpu1 그림 서버 주소' },
 	SEARX_URL: { ...opt, description: 'SearXNG(웹 검색) 주소' },
 	OLLAMA_URL: { ...opt, description: 'gpu1 ollama(검사 모델) 주소' },

@@ -61,6 +61,17 @@ RELAY_gpu1=18441; RELAY_gpu2=18442
 #   기본값은 예전 그대로(qwen4-35b-a3b)라 옛 호출자(터미널 · bin/qwen-local-task)의 행동은 안 바뀐다.
 MODEL="${QWEN_LOCAL_MODEL:-qwen4-35b-a3b}"
 [[ "$MODEL" =~ ^[A-Za-z0-9_.:/-]+$ ]] || { echo "❌ QWEN_LOCAL_MODEL 이 이상하다: $MODEL" >&2; exit 1; }
+# [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 의 다른 서버(vLLM · 유닛 <units>-nano · :8095 ·
+#   관문 경로 /nano · 설치 hosts/gpu2-nano-install)다. 모델이 나노면 호스트 대신 그 서비스로 간다. 지연 적재가 없어 꺼져 있으면
+#   기동(무게 적재 + 컴파일)에 몇 분 걸린다 — 스튜디오는 실행 전에 띄워 두고(llm-backend acquireLlm), 터미널에서는 여기서 기다린다.
+NANO=0; REMOTE_PORT=8091; START_WAIT=30
+if [ "$MODEL" = mistral-5-nano ]; then
+  [ "$LLM_HOST" = gpu2 ] || { echo "❌ 미스트랄 5 나노는 gpu2 에서만 돈다 — QWEN_LOCAL_HOST=gpu2" >&2; exit 1; }
+  [ -n "${M_gpu2_NANO:-}" ] || { echo "❌ 머신 설정에 hosts.gpu2.nano 가 없다 — hosts/gpu2-nano-install" >&2; exit 1; }
+  NANO=1; REMOTE_PORT=8095; START_WAIT=600
+  LLM_UNIT="$M_gpu2_UNITS-nano"; LLM_INSTALL=hosts/gpu2-nano-install; LLM_ROUTE=nano; LLM_NAME="$LLM_NAME 나노"
+  PORT="${QWEN_LOCAL_PORT:-18097}"
+fi
 # [WHY 2026-12-09] 생각 수준(QWEN_LOCAL_THINK=false|low|medium|high — 스튜디오 Code 헤더 «생각 수준»).
 #   MAX_THINKING_TOKENS=0 은 Claude Code 에서 «생각 없이 시작»(번들 문서 문자열).
 # [WHY 2026-12-15] 사용자 «Qwen 은 앞으로 high 를 기본으로» — 기본 medium(4096) → high(8192). 실측: 어려운 수학 medium 45/54 →
@@ -95,12 +106,18 @@ if [ "${QWEN_LOCAL_GATE:-1}" != 0 ] && [ "$LLM_HOST" != mac ] && [ -z "${QWEN_LO
   fi
   # 중계(새 판 · 연결마다 고름) → WireGuard 바로(중계가 옛 판이라 18444 가 없을 때) → ssh 터널
   for g in http://127.0.0.1:18444 "http://$M_gpu1_WG:18450" http://127.0.0.1:18451; do gate_ok "$g" && { GATE="$g"; break; }; done
+  # [WHY 2026-12-18] 나노 경로(/nano)는 hosts.gpu2.nano 를 넣고 hosts/gate-install 을 다시 돌려야 생긴다 — 관문 /health 의 hosts 에
+  #   없으면 관문을 쓰지 않고 예전 길(ssh 터널)로. 안 보면 404 를 «뜨는 중»으로 알고 10분을 기다린다.
+  if [ -n "$GATE" ] && [ "$NANO" = 1 ] && ! curl -sf -m 3 "$GATE/health" | python3 -c 'import json,sys; sys.exit(0 if "nano" in (json.load(sys.stdin).get("hosts") or {}) else 1)' 2>/dev/null; then
+    echo "⚠ 관문에 나노 경로가 없다(hosts/gate-install 을 다시) — ssh 터널로 간다"
+    GATE=""
+  fi
   if [ -n "$GATE" ]; then
     gup_llm() { curl -sf -m 3 -H "authorization: Bearer $GATE_TOKEN" "$GATE/$LLM_ROUTE/health" >/dev/null 2>&1; }
     if ! gup_llm; then
-      echo "🚀 $LLM_NAME Basalt 기동: systemctl --user start $LLM_UNIT"
+      echo "🚀 $LLM_NAME 기동: systemctl --user start $LLM_UNIT"
       ssh "$LLM_SSH" "systemctl --user start $LLM_UNIT" || true
-      for _ in $(seq 1 30); do gup_llm && break; sleep 1; done
+      for _ in $(seq 1 "$START_WAIT"); do gup_llm && break; sleep 1; done
     fi
     # 검사 정책(granite 절) 등록 — 이름 = 바이트의 sha256. 훅도 같은 함수(guard.py granite_blob)로 대조한다.
     GATE_PSHA="$(python3 "$ROOT/guard/guard.py" --granite-blob | curl -sf -m 10 -X PUT -H "authorization: Bearer $GATE_TOKEN" --data-binary @- "$GATE/v1/guard/policy" \
@@ -122,22 +139,22 @@ elif [ "$LLM_HOST" = mac ]; then
   up || "$ROOT/hosts/mac-llm" start >&2 || { echo "❌ 맥 예비 LLM 기동 실패" >&2; exit 1; }
 elif ! up; then
   if ! lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "🔌 터널 127.0.0.1:$PORT → $LLM_NAME:8091"
+    echo "🔌 터널 127.0.0.1:$PORT → $LLM_NAME:$REMOTE_PORT"
     # [WHY 2026-12-07] stdio 를 끊고 띄운다 — gpu1 의 ProxyCommand(cloudflared access ssh)는 ssh -f 가 /dev/null 로 갈기 전의
     #   stderr 를 물려받아 터널이 사는 내내 쥔다. 스튜디오 /agent 가 이 스크립트를 파이프로 돌리면 그 파이프가 안 닫혀
     #   자식 'close' 가 영영 안 와 실행이 «진행 중»에 멈췄다(실측: 터널을 이 실행이 새로 띄운 날만 재현). 실패 사유는 로그 파일로.
     ssh -fN -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ControlMaster=no -o ControlPath=none \
-      -L "$PORT:127.0.0.1:8091" "$LLM_SSH" </dev/null >>"${TMPDIR:-/tmp}/qwen-local-tunnel.log" 2>&1 \
+      -L "$PORT:127.0.0.1:$REMOTE_PORT" "$LLM_SSH" </dev/null >>"${TMPDIR:-/tmp}/qwen-local-tunnel.log" 2>&1 \
       || echo "⚠ 터널 실패 — ${TMPDIR:-/tmp}/qwen-local-tunnel.log" >&2
   fi
   if ! up; then
     # [WHY 2026-12-09] Basalt 는 gpu1 systemd 사용자 서비스 <units>-basalt 다(인자 정본 = hosts/gpu1-services-install).
     #   예전엔 여기서 llm-backend.ts 의 BASALT_ARGS 를 읽어 직접 띄웠는데, 그 상수는 서비스 전환 때 지워졌다 — 남겨 두면 Basalt 가
     #   꺼진 날 «BASALT_ARGS 를 못 찾았다» 로 죽는다. 띄우는 길은 유닛 하나다.
-    echo "🚀 $LLM_NAME Basalt 기동: systemctl --user start $LLM_UNIT"
-    ssh "$LLM_SSH" "curl -sf -m 3 127.0.0.1:8091/health >/dev/null || systemctl --user start $LLM_UNIT || { echo '$LLM_UNIT 유닛이 없다 — $LLM_INSTALL' >&2; exit 1; }"
-    for _ in $(seq 1 30); do up && break; sleep 1; done
-    up || { echo "❌ Basalt 에 닿지 못했다 ($LLM_NAME: journalctl --user -u $LLM_UNIT)" >&2; exit 1; }
+    echo "🚀 $LLM_NAME 기동: systemctl --user start $LLM_UNIT"
+    ssh "$LLM_SSH" "curl -sf -m 3 127.0.0.1:$REMOTE_PORT/health >/dev/null || systemctl --user start $LLM_UNIT || { echo '$LLM_UNIT 유닛이 없다 — $LLM_INSTALL' >&2; exit 1; }"
+    for _ in $(seq 1 "$START_WAIT"); do up && break; sleep 1; done
+    up || { echo "❌ $LLM_NAME 모델 서버에 닿지 못했다 (journalctl --user -u $LLM_UNIT)" >&2; exit 1; }
   fi
 fi
 # [WHY 2026-12-10] 직접 경로 = WireGuard(hosts/mac-wg · 주소 = ~/.config/vibe-ai/machine.json wg) + 포트 고정 중계(hosts/mac-relay ·
@@ -145,7 +162,8 @@ fi
 #   세워 두고, 실행기는 중계에 붙는다 — 중계가 연결마다 «WireGuard 가 닿으면 직접, 아니면 cloudflared» 를 고르므로 유동 IP 가 바뀌어
 #   턴 도중 직접 경로가 끊겨도 다음 요청은 이어진다. 맥 IP 가 바뀌었으면 mac-wg sync 가 원격 Endpoint 를 고친다(비밀번호 불필요).
 #   QWEN_LOCAL_DIRECT=0 = 예전 그대로(cloudflared 직결).
-if [ -z "$GATE" ] && [ -z "${QWEN_LOCAL_PORT:-}" ] && [ "${QWEN_LOCAL_DIRECT:-1}" != 0 ] && [ "$LLM_HOST" != mac ]; then
+# 나노는 중계가 없다(중계 18441·18442 = Basalt 전용) — 관문이나 위 터널로만.
+if [ -z "$GATE" ] && [ -z "${QWEN_LOCAL_PORT:-}" ] && [ "${QWEN_LOCAL_DIRECT:-1}" != 0 ] && [ "$LLM_HOST" != mac ] && [ "$NANO" = 0 ]; then
   wv="M_${LLM_HOST}_WG"; rv="RELAY_$LLM_HOST"
   nc -z -G 1 "${!wv}" 18091 >/dev/null 2>&1 || "$ROOT/hosts/mac-wg" sync >/dev/null 2>&1 || true
   if "$ROOT/hosts/mac-relay" start >/dev/null 2>&1 && curl -sf -m 3 "http://127.0.0.1:${!rv}/health" >/dev/null 2>&1; then
@@ -156,10 +174,12 @@ if [ -z "$GATE" ] && [ -z "${QWEN_LOCAL_PORT:-}" ] && [ "${QWEN_LOCAL_DIRECT:-1}
 fi
 LLM_BASE="http://127.0.0.1:$PORT"; LLM_AUTH="local"
 [ -n "$GATE" ] && { LLM_BASE="$GATE/$LLM_ROUTE"; LLM_AUTH="$GATE_TOKEN"; }
-if [ "$LLM_HOST" = mac ]; then echo "✅ oMLX@mac qwen4-35b-a3b(MLX 3bit · 문맥 64K · 예비)"; else
+if [ "$LLM_HOST" = mac ]; then echo "✅ oMLX@mac qwen4-35b-a3b(MLX 3bit · 문맥 64K · 예비)"
+elif [ "$NANO" = 1 ]; then echo "✅ vLLM@$LLM_NAME mistral-5-nano(MXFP4 전문가 · Humming · GB10 패치)"; else
 echo "✅ Basalt@$LLM_NAME $(curl -s -m 3 -H "authorization: Bearer $LLM_AUTH" "$LLM_BASE/health" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("model"),"· 적재됨" if d.get("loaded") else "· 첫 요청 때 적재(~25초)")')"; fi
 # [WHY 2026-12-10] 문맥 창 = 호스트별(Basalt 1M · 맥 64K) — Claude Code 가 그 창에 맞춰 압축해야 서버가 요청을 거절하지 않는다.
 CTX_WIN=1048576; [ "$LLM_HOST" = mac ] && CTX_WIN=65536
+[ "$NANO" = 1 ] && CTX_WIN=131072   # = hosts/gpu2-nano-install 의 --max-model-len · llm-backend NANO_CTX
 # [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M» — 자동 압축 기준(QWEN_LOCAL_COMPACT · 스튜디오 Code 헤더)은
 #   모델 한도(CTX_WIN)와 따로 둔다: 한도는 그대로, «언제 대화를 요약하나»만 낮춘다. 한도를 넘는 값·이상한 값은 한도로.
 COMPACT_WIN="$CTX_WIN"

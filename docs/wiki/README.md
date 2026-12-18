@@ -83,6 +83,7 @@ flowchart LR
 | 이름 | 자리 | 역할 | 정본 |
 | :--- | :--- | :--- | :--- |
 | Basalt = Qwen4-35B-A3B NVFP4 | gpu1 · gpu2 — 각 127.0.0.1:8091 | 추론 — 코드 · 대화 · 그림 상자 | 인자 `hosts/lib/basalt-args.sh` · 유닛 `hosts/gpu1-services-install` · `hosts/gpu2-llm-install` |
+| 미스트랄 5 나노(95B-A7B · MXFP4) | gpu2 — 127.0.0.1:8095(vLLM · 필요할 때 뜬다) | 추론 — 코드 · 대화에서 모델로 고를 때만(gpu2 전용 · 이미지 입력 됨) | 판 · 인자 `hosts/nano/nano-args.sh` · GB10 패치 `hosts/nano/vllm-gb10.patch` · 설치 `hosts/gpu2-nano-install` |
 | 모델 관문 | gpu1 — :18450(127.0.0.1 · WireGuard — 견본 10.66.0.2) | 모델 호출 전달 · 호스트 고르기(`/auto`) · 검사 점수 미리 만들기 · 그림·검색 전달 | `gate/vibe-gate.mjs` · 설치 `hosts/gate-install` |
 | ollama + Granite Guardian 4.1 8B Q8 | gpu1 — 127.0.0.1:11434 | 검사 모델 — 명령을 거부·확인 기준으로 점수 | 대상 설정 `settings.json` granite 절 · GPU 빌드 = `~/ollama-new` |
 | 웹 앱 | 맥 — localhost:5180(`app/` · Vite dev) | 화면 · Chat · 그림 · 영상 · 머신 상태 · 위키(`/wiki` — 이 폴더를 그린다) · 대상 고르기(🎯) | `app/src/routes/` · `app/src/lib/server/llm-backend.ts` · `gate.ts` · `machine.ts` |

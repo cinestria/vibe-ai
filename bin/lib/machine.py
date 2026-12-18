@@ -59,7 +59,7 @@ def shell():
     out = {"M_FILE": path(), "M_STATE_DIR": m["state_dir"], "M_UNIT_PREFIX": m.get("unit_prefix", "vibe"),
            "M_WG_MAC": m["wg"]["mac"], "M_WG_PORT": str(m["wg"]["port"]), "M_WG_IFACE": m["wg"]["iface"]}
     for h in HOST_IDS:
-        for k in HOST_KEYS + ("link",):
+        for k in HOST_KEYS + ("link", "nano"):
             v = m["hosts"][h].get(k)
             if v is not None:
                 out[f"M_{h}_{k.upper()}"] = v

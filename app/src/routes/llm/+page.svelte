@@ -34,7 +34,7 @@
 	import { hostName } from '#lib/host-names.svelte.ts';
 	import { ImageAttacher, imgSrc } from '#lib/image-attach.svelte.ts';
 	import ImageViewer from '#lib/components/ImageViewer.svelte';
-	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
+	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
 	// [WHY 2026-12-17] 사용자 «Chat 탭에도 만들어줘»(Code 탭의 예약 작업) — 사이드바 «예약» 탭 · 본문 상세 · 만들기 창은 Code 와 같은 컴포넌트(kind='chat').
 	//   예약이 만든 대화는 «대화» 목록에 없다가 사람이 이어서 물으면 오른다(#lib/llm-chat-fold inChatList) — 서버 = #lib/server/llm-schedule.
 	import AgentScheduleView from '#lib/components/AgentScheduleView.svelte';
@@ -57,11 +57,14 @@
 		loaded: boolean;
 		loading: boolean;
 		images: boolean;
-		models: { name: string; ctx: number | null; vision: boolean }[];
+		// [WHY 2026-12-18] hosts = 그 모델이 도는 호스트(미스트랄 5 나노 = gpu2) — 없으면 Basalt 모델(어느 호스트든)
+		models: { name: string; ctx: number | null; vision: boolean; hosts?: string[] }[];
 		// [WHY 2026-12-09] LLM 여러 호스트(gpu1 · gpu2 …) — 호스트마다 올라감·부하. 요청은 서버가 고른다(`#lib/server/llm-backend` pickLlm).
 		hosts?: { host: string; reachable: boolean; loaded: boolean; loading: boolean; running: number; queued: number }[];
 		// [WHY 2026-12-10] 맥 예비(hosts/mac-llm)는 올라감/내려감만 — 호스트 셀렉트 «맥 · 느린 예비 · 64K» 라벨이 쓴다.
 		macUp?: boolean;
+		// [WHY 2026-12-18] 미스트랄 5 나노가 지금 떠 있나(null = 이 머신 묶음에 없음) — 모델 선택지 «올라감»/«내려감»
+		nanoUp?: boolean | null;
 	};
 	type Session = { id: string; title: string; model: string; turns: number; createdAt: string; updatedAt: string; hits?: string[]; schedule?: { id: string; title: string } };
 
@@ -642,11 +645,12 @@
 			<!-- [WHY 2026-12-09] 사용자 «Chat 에도 넣어줘» — Code 와 같은 작업 호스트 상자(공용 prefs.llmHost). 자동 = 서버 배분기, 지정 = 그곳만
 				(꺼져 있는데 잡 예산 여유 < 50GB 면 거절). 상태는 15초마다 갱신되는 /api/llm/status 의 hosts. -->
 			<select bind:value={prefs.llmHost} onchange={save} disabled={busy} aria-label="작업 호스트" title="Qwen4 를 돌릴 머신 — 다음 전송부터 적용. 자동 = 놀고 있거나 잡 예산 여유가 큰 쪽. 맥 = 느린 예비(hosts/mac-llm · 자동이 고르지 않는다)">
-				{#each LLM_HOSTS as h (h.v)}<option value={h.v}>{hostOptionLabel(h.v, hostName(h.label), status?.hosts ?? [], status?.macUp)}</option>{/each}
+				{#each LLM_HOSTS as h (h.v)}<option value={h.v} disabled={!hostAllowed(h.v, prefs.model, status?.models ?? [])}>{hostOptionLabel(h.v, hostName(h.label), status?.hosts ?? [], status?.macUp)}</option>{/each}
 			</select>
-			<select bind:value={prefs.model} onchange={save} disabled={!status || busy} aria-label="모델">
+			<!-- [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 전용: 고르면 작업 호스트가 gpu1 · 맥이면 자동으로 돌린다. -->
+			<select bind:value={prefs.model} onchange={() => { prefs.llmHost = hostForModel(prefs.llmHost, prefs.model, status?.models ?? []) as typeof prefs.llmHost; save(); }} disabled={!status || busy} aria-label="모델">
 				{#each status?.models ?? [] as m (m.name)}
-					<option value={m.name}>{m.name} · NVFP4 · {ctxK(m.ctx)} 컨텍스트{m.vision ? ' · 이미지' : ''}</option>
+					<option value={m.name}>{modelOptionLabel(m, hostName, status?.nanoUp ?? null)}</option>
 				{/each}
 			</select>
 			<select bind:value={prefs.think} onchange={save} disabled={busy} aria-label="생각 모드">

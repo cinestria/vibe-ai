@@ -21,3 +21,29 @@ export function hostOptionLabel(v: string, label: string, hosts: LlmHostState[],
 	const st = !h ? '' : !h.reachable ? ' · 닿지 않음' : h.loaded ? ` · 올라감${h.running + h.queued ? ` (${h.running + h.queued})` : ''}` : h.loading ? ' · 올리는 중' : ' · 대기';
 	return `작업 호스트: ${label}${st}`;
 }
+// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 모델 목록(`/api/llm/status` models)의 `hosts` = 그 모델이 도는
+//   호스트(나노 = gpu2 vLLM). 없으면 Basalt 모델이라 어느 호스트든. 모델이 호스트를 정하면 다른 호스트 선택지를 막고(자동은 늘 된다),
+//   모델을 바꿨는데 고른 호스트가 안 되면 자동으로 돌린다 — 서버(llm-backend nanoHostError)도 같은 규칙으로 거절한다.
+export type LlmModelInfo = { name: string; ctx: number | null; vision: boolean; hosts?: string[] };
+
+export function hostAllowed(v: string, model: string, models: LlmModelInfo[]): boolean {
+	const hs = models.find((m) => m.name === model)?.hosts;
+	return !hs || v === 'auto' || hs.includes(v);
+}
+
+export function hostForModel(host: string, model: string, models: LlmModelInfo[]): string {
+	return hostAllowed(host, model, models) ? host : 'auto';
+}
+
+const ctxText = (n: number) => (n >= 1048576 && n % 1048576 === 0 ? `${n / 1048576}M` : `${Math.round(n / 1024)}K`);
+
+/** 모델 선택지 글자 — Chat · Code 공용. name = 역할 이름 → 화면 이름. up = 호스트가 정해진 모델(나노)이 지금 떠 있나(모르면 null). */
+export function modelOptionLabel(m: LlmModelInfo, name: (h: string) => string = (h) => h, up: boolean | null = null): string {
+	const own = !!m.hosts?.length;
+	const parts = [m.name, own ? 'MXFP4' : 'NVFP4'];
+	if (m.ctx) parts.push(`${ctxText(m.ctx)} 컨텍스트`);
+	if (m.vision) parts.push('이미지');
+	if (own) parts.push(`${m.hosts!.map(name).join('·')} 전용`);
+	if (own && up !== null) parts.push(up ? '올라감' : '내려감(첫 요청 몇 분)');
+	return parts.join(' · ');
+}

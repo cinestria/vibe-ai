@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'child_process'
 import path from 'path'
 import { dev } from '$app/env'
 import * as env from '$app/env/private' // [WHY 2026-12-11] SvelteKit 3 — 선언 = src/env.ts
-import { forgetGate, gateBase, gateHeaders, isGateUrl } from './gate'
+import { forgetGate, gateBase, gateHasRoute, gateHeaders, isGateUrl } from './gate'
 import { loadHostBudget } from './host-budget'
 import { toolHome } from './target'
 import { hostCfg, hostId, hostLabel, machine, type GpuHost } from './machine'
@@ -75,11 +75,17 @@ type Service = {
 	localPort: number
 	remotePort: number
 	health: string
-	envUrl: 'GPU1_LLM_URL' | 'GPU2_LLM_URL' | 'IMAGE_URL' | 'SEARX_URL' // src/env.ts 에 선언된 이름
+	envUrl: 'GPU1_LLM_URL' | 'GPU2_LLM_URL' | 'NANO_LLM_URL' | 'IMAGE_URL' | 'SEARX_URL' // src/env.ts 에 선언된 이름
 	/** 꺼져 있을 때 띄우는 systemd 사용자 유닛의 꼬리 — 유닛 = <machine.json hosts.<host>.units>-<unit> (`hosts/gpu1-services-install` · `hosts/gpu2-llm-install` 이 설치). */
-	unit: 'basalt' | 'image' | 'searxng'
+	unit: 'basalt' | 'image' | 'searxng' | 'nano'
 	/** 관문 경로 — 'host' = 그 호스트의 gate_route(machine.json) · 나머지는 고정 이름(hosts/gate-install 의 GATE_HOSTS) */
-	gate: 'host' | 'image' | 'searx'
+	gate: 'host' | 'image' | 'searx' | 'nano'
+	/** 유닛이 없을 때 알려 줄 설치기(hosts/<이것>) — 없으면 호스트의 기본 설치기 */
+	installer?: string
+	/** 유닛을 띄운 뒤 응답을 기다리는 상한 — 없으면 30초(Basalt 는 --lazy 라 API 가 몇 초면 선다) */
+	startWaitMs?: number
+	/** 띄우기 전에 그 호스트에 있어야 하는 모델 자리(GB · 호스트 예산 agentRoomGb) — 없으면 보지 않는다 */
+	needGb?: number
 }
 
 const SERVICES = {
@@ -116,6 +122,22 @@ const SERVICES = {
 		unit: 'image',
 		gate: 'image'
 	},
+	// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택해서 추론» — gpu2 의 vLLM(Mistral 포크 · GB10 용 패치 ·
+	//   `hosts/gpu2-nano-install`). Basalt 와 달리 지연 적재가 없다 ⇒ 유닛을 필요할 때 띄우고(무게 58GiB 적재 + 컴파일 몇 분)
+	//   유휴 타이머(<units>-nano-idle)가 내린다. 띄우기 전에 그 호스트의 모델 자리(needGb)를 본다 — 모른 채 올리면 잡이 OOM 으로 죽는다.
+	nano: {
+		label: '미스트랄 5 나노',
+		host: 'gpu2',
+		localPort: 18097,
+		remotePort: 8095,
+		health: '/health',
+		envUrl: 'NANO_LLM_URL',
+		unit: 'nano',
+		gate: 'nano',
+		installer: 'gpu2-nano-install',
+		startWaitMs: 600_000,
+		needGb: 80
+	},
 	searx: {
 		label: 'SearXNG',
 		host: 'gpu1',
@@ -143,6 +165,7 @@ type State = { okAt: number; tunnel: ChildProcess | null; tunnelErr: string; ope
 const state: Record<Key, State> = {
 	llm: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	llmGpu2: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
+	nano: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	searx: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	image: { okAt: 0, tunnel: null, tunnelErr: '', opening: null }
 }
@@ -152,7 +175,7 @@ export function markReachable(k: Key = 'llm') {
 }
 /** 실패 뒤 «다시 확인». 'llm' = LLM 호스트 전부(소비자는 어느 호스트로 갔는지 모른다 — 다음 고르기가 상태를 새로 읽는다). */
 export function forgetReachable(k: Key = 'llm') {
-	for (const x of k === 'llm' ? LLM_KEYS : [k]) state[x].okAt = 0
+	for (const x of k === 'llm' ? [...LLM_KEYS, 'nano' as const] : [k]) state[x].okAt = 0
 	forgetGate()
 	if (k === 'llm') statusCache.clear()
 }
@@ -217,12 +240,31 @@ function sshRun(host: string, cmd: string, timeoutMs = 30_000): Promise<string> 
 
 /** gpu1 에 서비스가 없으면 띄운다(멱등 — health 가 받으면 아무것도 안 한다). */
 async function ensureRemote(k: Key) {
-	const s = SERVICES[k]
+	const s: Service = SERVICES[k]
 	await sshRun(
 		sshOf(s),
 		`curl -sf -m 3 127.0.0.1:${s.remotePort}${s.health} >/dev/null || systemctl --user start ${unitOf(s)} || ` +
-			`{ echo '${unitOf(s)} 없음 — 맥에서 hosts/${s.host === 'gpu2' ? 'gpu2-llm-install' : 'gpu1-services-install'}' >&2; exit 1; } ; sleep 2`
+			`{ echo '${unitOf(s)} 없음 — 맥에서 hosts/${s.installer ?? (s.host === 'gpu2' ? 'gpu2-llm-install' : 'gpu1-services-install')}' >&2; exit 1; } ; sleep 2`
 	)
+}
+
+/** 띄우기 전 자리 확인(needGb 가 있는 서비스만) — 호스트 예산의 모델 자리(agentRoomGb)가 모자라면 사유를 담아 실패. 예산을 못 읽어도 실패. */
+async function assertRoom(k: Key) {
+	const s: Service = SERVICES[k]
+	if (!s.needGb) return
+	// 이미 떠 있거나 뜨는 중이면(다른 요청이 띄웠다) 자리는 이미 그 몫을 쓰고 있다 — 다시 재면 제 몫 때문에 «자리 없음»이 된다.
+	const st = (await sshRun(sshOf(s), `systemctl --user is-active ${unitOf(s)} || true`).catch(() => '')).trim()
+	if (st === 'active' || st === 'activating') return
+	let room: number | undefined
+	try {
+		room = (await schedFreeGb()).get(s.host)
+	} catch (e) {
+		throw new LlmUnavailable(`${where(s)} 를 올릴지 못 정했다 — 호스트 예산을 못 읽었다(${(e as Error).message})`)
+	}
+	if (room === undefined || room < s.needGb)
+		throw new LlmUnavailable(
+			`${where(s)} 를 올릴 자리가 없다 — 필요 ${s.needGb}GB · ${hostLabel(s.host)} 여유 ${room === undefined ? '?' : room.toFixed(1)}GB(잡 · Basalt 가 메모리를 쓰는 중)`
+		)
 }
 
 async function waitUp(k: Key, base: string, totalMs: number, bailOnTunnelErr = true): Promise<boolean> {
@@ -248,8 +290,9 @@ async function gateServiceBase(k: Key, gate: string): Promise<string> {
 	}
 	if (!st.opening) {
 		st.opening = (async () => {
+			await assertRoom(k)
 			await ensureRemote(k)
-			if (await waitUp(k, base, 30_000, false)) {
+			if (await waitUp(k, base, (s as Service).startWaitMs ?? 30_000, false)) {
 				markReachable(k)
 				return base
 			}
@@ -266,7 +309,8 @@ async function serviceBase(k: Key): Promise<string> {
 	const st = state[k]
 	if (!env[s.envUrl] && !(k === 'llm' && env.OLLAMA_URL)) {
 		const gate = await gateBase()
-		if (gate) return gateServiceBase(k, gate)
+		// 고정 경로(나노)는 관문에 그 경로가 있을 때만 — 아직 hosts/gate-install 을 안 돌렸으면 예전 길(터널)로
+		if (gate && (SERVICES[k].gate !== 'nano' || (await gateHasRoute(gate, 'nano')))) return gateServiceBase(k, gate)
 	}
 	const base = baseUrl(k)
 	if (!base) throw new LlmUnavailable(`${where(s)} 주소(${s.envUrl})가 없다 — 배포본은 ssh 터널을 못 연다`)
@@ -289,8 +333,9 @@ async function serviceBase(k: Key): Promise<string> {
 			// [WHY 2026-12-06] 터널을 «못 열었을» 때도 띄운다: 포트를 이미 쥔 쪽이 같은 곳으로 가는 터널일 수 있다
 			//   (HMR 이 모듈을 다시 읽으면 옛 ssh 자식이 포트를 쥔 채 남는다 · 개발 서버 두 개). 그때 기동을 건너뛰면
 			//   서비스가 꺼진 동안엔 영영 못 닿는다(실측). 진짜 남의 포트면 아래 waitUp 이 실패하고 ssh 사유가 그대로 뜬다.
+			await assertRoom(k)
 			await ensureRemote(k)
-			if (await waitUp(k, base, 30_000, false)) {
+			if (await waitUp(k, base, (s as Service).startWaitMs ?? 30_000, false)) {
 				markReachable(k)
 				return base
 			}
@@ -452,18 +497,55 @@ export function pickLlm(
 	return { error: `Qwen4 를 올릴 자리가 없다 — 잡이 메모리를 쓰는 중(필요 ${LOAD_NEED_GB}GB · ${why})` }
 }
 
-/** LLM 요청 한 번을 보낼 주소. Basalt 호스트 중 `pickLlm` 으로 고르고, 'mac' 이면 맥 예비(`hosts/mac-llm`)를 띄워 붙는다. */
-export async function llmBase(only: LlmHostChoice = 'auto', session?: string): Promise<string> {
-	return (await pickHost(only, session)).base
+// ── 미스트랄 5 나노(gpu2 vLLM) ──────────────────────────────────────────
+// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 모델이 곧 서비스다: 나노를 고르면 호스트 배분(Basalt 풀)을
+//   타지 않고 gpu2 의 나노 서비스로 간다. 머신 설정 hosts.gpu2.nano(설치 폴더)가 없으면 이 모델은 없다.
+export const NANO_MODEL = 'mistral-5-nano'
+/** 나노 서비스의 문맥 한도 — hosts/gpu2-nano-install 의 --max-model-len 과 같은 값 */
+export const NANO_CTX = 131072
+export const isNanoModel = (m: unknown): boolean => m === NANO_MODEL
+export function nanoEnabled(): boolean {
+	try {
+		return typeof hostCfg('gpu2').nano === 'string' && !!hostCfg('gpu2').nano
+	} catch {
+		return false
+	}
+}
+/** 순수 판단(시험 대상) — 나노를 고른 요청의 호스트 선택이 맞는지. 맞으면 null, 아니면 사유. */
+export function nanoHostError(only: string, enabled: boolean): string | null {
+	if (!enabled) return '미스트랄 5 나노가 이 머신 묶음에 없다(machine.json hosts.gpu2.nano · hosts/gpu2-nano-install)'
+	if (only !== 'auto' && only !== 'gpu2') return `미스트랄 5 나노는 ${hostLabel('gpu2')} 에서만 돈다 — 작업 호스트를 자동이나 ${hostLabel('gpu2')} 로`
+	return null
+}
+/** 나노가 지금 떠 있나 — /health 만(띄우지 않는다 · 관문 길이면 관문으로). 화면의 «올라감»/«내려감»용. */
+export async function nanoUp(): Promise<boolean> {
+	if (!nanoEnabled()) return false
+	try {
+		let gate = env.NANO_LLM_URL ? null : await gateBase()
+		if (gate && !(await gateHasRoute(gate, routeOf(SERVICES.nano)))) gate = null
+		const base = gate ? `${gate}/${routeOf(SERVICES.nano)}` : baseUrl('nano')
+		if (!base) return false
+		const r = await svcFetch(base + '/health', { signal: AbortSignal.timeout(3_000) })
+		return r.ok
+	} catch {
+		return false
+	}
+}
+
+/** LLM 요청 한 번을 보낼 주소. Basalt 호스트 중 `pickLlm` 으로 고르고, 'mac' 이면 맥 예비(`hosts/mac-llm`)를 띄워 붙는다.
+ *  model 이 나노면 gpu2 의 나노 서비스(필요하면 띄운다 — 몇 분). */
+export async function llmBase(only: LlmHostChoice = 'auto', session?: string, model?: string): Promise<string> {
+	return (await pickHost(only, session, model)).base
 }
 
 /** 오래 사는 작업용 — 고른 호스트를 `release()` 까지 «바쁨» 으로 센다. `host` = ssh 별칭(bin/qwen-local 의 QWEN_LOCAL_HOST).
  *  맥 예비(host 'mac')는 Basalt 와 경쟁하지 않는다 ⇒ held/sticky 에 세지 않는다. */
 export async function acquireLlm(
 	only: LlmHostChoice = 'auto',
-	session?: string
+	session?: string,
+	model?: string
 ): Promise<{ host: string; base: string; release: () => void; bind: (session: string) => void }> {
-	const p = await pickHost(only, session)
+	const p = await pickHost(only, session, model)
 	if (p.key) held.set(p.key, (held.get(p.key) ?? 0) + 1)
 	let done = false
 	return {
@@ -543,9 +625,15 @@ async function macStart(): Promise<string> {
 // [WHY 2026-12-09] 사용자 «gpu2에서 작업할건지 gpu1에서 작업할건지도 · 자동선택도». 호스트를 정해도 같은 규칙을 그 한 곳에만 건다 —
 //   올라가 있으면(바빠도) 그곳, 꺼져 있으면 그 호스트의 잡 대기열 예산 여유 ≥ LOAD_NEED_GB 일 때만 올린다(아니면 사유를 담아 실패).
 //   정한 호스트가 못 쓰면 다른 호스트로 넘기지 않는다 — 사람이 고른 것을 조용히 바꾸면 그 선택이 무엇을 했는지 알 수 없다.
-async function pickHost(only: LlmHostChoice = 'auto', session?: string): Promise<{ key?: LlmKey; host: string; base: string }> {
+async function pickHost(only: LlmHostChoice = 'auto', session?: string, model?: string): Promise<{ key?: LlmKey; host: string; base: string }> {
 	// [WHY 2026-12-10] 맥 예비 — 배분(SERVICES·터널·예산) 없이 hosts/mac-llm start 후 직접 붙는다. Basalt 호스트와 경쟁하지 않는다.
 	only = hostChoice(only) ?? only // 저장된 옛 이름
+	// [WHY 2026-12-18] 나노 — Basalt 배분을 타지 않는다(held/sticky 없음 · 호스트 하나). 자리 확인 · 기동은 serviceBase('nano').
+	if (isNanoModel(model)) {
+		const why = nanoHostError(only, nanoEnabled())
+		if (why) throw new LlmUnavailable(why)
+		return { host: 'gpu2', base: await serviceBase('nano') }
+	}
 	if (isMacLlm(only)) return { host: 'mac', base: await macStart() }
 	const all = candidates()
 	const ks = only === 'auto' ? all : all.filter((k) => SERVICES[k].host === only)

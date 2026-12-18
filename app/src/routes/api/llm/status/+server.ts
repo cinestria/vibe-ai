@@ -6,7 +6,9 @@
 // [WHY 2026-12-10] 맥 예비(hosts/mac-llm)도 실린다 — `macUp` = /health 2초 확인(띄우지 않는다). 호스트 셀렉트 «올라감»/«내려감» 라벨이 쓴다.
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { LlmUnavailable, forgetReachable, llmBaseOf, llmStatuses, macUp, svcFetch } from '#lib/server/llm-backend.ts';
+import { LlmUnavailable, NANO_CTX, NANO_MODEL, forgetReachable, llmBaseOf, llmStatuses, macUp, nanoEnabled, nanoUp, svcFetch } from '#lib/server/llm-backend.ts';
+// [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노(gpu2 vLLM)는 Basalt 목록에 없다 ⇒ 머신 설정에 있으면 목록 끝에 붙인다.
+//   hosts = 그 모델이 도는 호스트(화면이 다른 호스트 선택지를 막는다) · nanoUp = 지금 떠 있나(띄우지 않는다 — 꺼져 있으면 첫 요청이 몇 분 걸린다).
 
 type BasaltModel = { id: string; meta?: { n_ctx?: number }; architecture?: { input_modalities?: string[] }; status?: { value?: string } };
 
@@ -16,7 +18,7 @@ export const GET: RequestHandler = async () => {
 		const first = hosts.find((h) => h.reachable);
 		if (!first) throw new LlmUnavailable(`LLM 호스트에 닿지 못했다 — ${hosts.map((h) => `${h.host}: ${h.error ?? '?'}`).join(' · ')}`);
 		const base = await llmBaseOf(first.key);
-		const [[health, models], mac] = await Promise.all([
+		const [[health, models], mac, nano] = await Promise.all([
 			Promise.all(
 				['/health', '/v1/models'].map((p) =>
 					svcFetch(base + p, { signal: AbortSignal.timeout(10_000) }).then((r) => {
@@ -25,7 +27,8 @@ export const GET: RequestHandler = async () => {
 					})
 				)
 			),
-			macUp()
+			macUp(),
+			nanoEnabled() ? nanoUp() : Promise.resolve(null)
 		]);
 		return json({
 			runtime: String(health.service ?? 'basalt'),
@@ -33,12 +36,16 @@ export const GET: RequestHandler = async () => {
 			loading: hosts.some((h) => h.loading),
 			hosts: hosts.map(({ host, reachable, loaded, loading, running, queued }) => ({ host, reachable, loaded, loading, running, queued })),
 			macUp: mac,
+			nanoUp: nano,
 			images: health.images === true,
-			models: ((models.data ?? []) as BasaltModel[]).map((m) => ({
-				name: m.id,
-				ctx: m.meta?.n_ctx ?? null,
-				vision: m.architecture?.input_modalities?.includes('image') ?? false
-			}))
+			models: [
+				...((models.data ?? []) as BasaltModel[]).map((m) => ({
+					name: m.id,
+					ctx: m.meta?.n_ctx ?? null,
+					vision: m.architecture?.input_modalities?.includes('image') ?? false
+				})),
+				...(nano === null ? [] : [{ name: NANO_MODEL, ctx: NANO_CTX, vision: true, hosts: ['gpu2'] }])
+			]
 		});
 	} catch (e) {
 		forgetReachable();
