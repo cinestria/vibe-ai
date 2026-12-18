@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nano-idle.sh <유닛> — 미스트랄 5 나노 유휴 내림(gpu2 · 타이머 <units>-nano-idle 이 1분마다 부른다 · 정본 = vibe-ai hosts/gpu2-nano-install).
+# nano-idle.sh <유닛> — 미스트랄 5 나노 유휴 내림(gpu2 · 타이머 <units>-nano-idle 이 1분마다 부른다 · 정본 = vibe-ai hosts/nano-install).
 # [WHY 2026-12-18] 떠 있는 나노는 무게 52GiB + KV 를 쥐어 같은 호스트의 잡 · Qwen4 자리를 먹는다 ⇒ 놀면 유닛을 내린다. 다음 요청이
 #   자리를 본 뒤 다시 띄운다(앱 llm-backend serviceBase · bin/llm-local).
 # [WHY 2026-12-19] Basalt 로 옮김 — 유휴 판단은 Basalt 의 --idle-unload(nano-args.sh NANO_IDLE_S)에 맡기고, 여기선 무게가 내려간

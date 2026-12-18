@@ -6,7 +6,7 @@
 // [WHY 2026-12-10] 맥 예비(hosts/mac-llm)도 실린다 — `macUp` = /health 2초 확인(띄우지 않는다). 호스트 셀렉트 «올라감»/«내려감» 라벨이 쓴다.
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { LlmUnavailable, NANO_CTX, NANO_MODEL, forgetReachable, llmBaseOf, llmStatuses, macUp, nanoEnabled, nanoUp, svcFetch } from '#lib/server/llm-backend.ts';
+import { LlmUnavailable, NANO_CTX, NANO_MODEL, forgetReachable, llmBaseOf, llmStatuses, macUp, nanoEnabled, nanoHosts, nanoUp, svcFetch } from '#lib/server/llm-backend.ts';
 // [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노(gpu2 의 따로 띄우는 서비스)는 Qwen 호스트 목록에 없다 ⇒ 머신 설정에 있으면 목록 끝에 붙인다.
 //   hosts = 그 모델이 도는 호스트(화면이 다른 호스트 선택지를 막는다) · nanoUp = 지금 떠 있나(띄우지 않는다 — 꺼져 있으면 첫 요청이 몇 분 걸린다).
 
@@ -44,7 +44,7 @@ export const GET: RequestHandler = async () => {
 					ctx: m.meta?.n_ctx ?? null,
 					vision: m.architecture?.input_modalities?.includes('image') ?? false
 				})),
-				...(nano === null ? [] : [{ name: NANO_MODEL, ctx: NANO_CTX, vision: true, hosts: ['gpu2'] }])
+				...(nano === null ? [] : [{ name: NANO_MODEL, ctx: NANO_CTX, vision: true, hosts: nanoHosts() }])
 			]
 		});
 	} catch (e) {

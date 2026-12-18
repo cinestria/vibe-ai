@@ -4,7 +4,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { LlmUnavailable, imageBase, svcFetch } from '#lib/server/llm-backend.ts';
-import { assertLlmRoom, schedFree, gpu2Control, gpu2Models } from '#lib/server/gpu-models.ts';
+import { assertLlmRoom, configModelControl, gpu1ExtraModels, schedFree, gpu2Control, gpu2Models } from '#lib/server/gpu-models.ts';
 import { MAC_MODEL_ID, macControl, macModels } from '#lib/server/mac-models.ts';
 import { LOAD_NEED_GB } from '#lib/server/llm-backend.ts';
 // [WHY 2026-12-09] `?host=gpu2` = gpu2 의 AI 모델(Basalt 하나 · `#lib/server/gpu-models`). 없으면 gpu1(그림 서버가 모은다).
@@ -31,6 +31,9 @@ export const GET: RequestHandler = async ({ url }) => {
 			j.sched_free_gb = free;
 			for (const m of j.models ?? []) if (m.id === 'basalt') m.need_gb = LOAD_NEED_GB;
 		}
+		// [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — 그림 서버 목록 뒤에 machine.json hosts.gpu1.models(나노). 못 읽어도 칸은 산다.
+		const extra = await gpu1ExtraModels().catch(() => []);
+		j.models = [...(j.models ?? []), ...extra];
 		return json(j);
 	} catch (e) {
 		return fail(e, `${hostOf(url)} 모델 상태를 못 읽었다`);
@@ -61,7 +64,14 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			return fail(e, `${b.action === 'load' ? '올리기' : '내리기'} 실패`);
 		}
 	}
-	if (typeof b.id !== 'string' || !/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
+	if (typeof b.id !== 'string') return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
+	try {
+		const own = await configModelControl('gpu1', b.action, b.id);
+		if (own !== null) return json({ ok: true, result: own });
+	} catch (e) {
+		return fail(e, `${b.action === 'load' ? '올리기' : '내리기'} 실패`);
+	}
+	if (!/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
 	try {
 		if (b.id === 'basalt' && b.action === 'load') await assertLlmRoom('gpu1');
 		const r = await svcFetch((await imageBase()) + '/models/control', {

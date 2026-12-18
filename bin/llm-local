@@ -65,15 +65,18 @@ RELAY_gpu1=18441; RELAY_gpu2=18442
 MODEL="${QWEN_LOCAL_MODEL:-qwen4-35b-a3b}"
 [[ "$MODEL" =~ ^[A-Za-z0-9_.:/-]+$ ]] || { echo "❌ QWEN_LOCAL_MODEL 이 이상하다: $MODEL" >&2; exit 1; }
 # [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 의 다른 서버(Basalt · 유닛 <units>-nano · :8095 ·
-#   관문 경로 /nano · 설치 hosts/gpu2-nano-install)다. 모델이 나노면 호스트 대신 그 서비스로 간다. 꺼져 있으면 기동에 시간이 든다
+#   관문 경로 /nano · 설치 hosts/nano-install)다. 모델이 나노면 호스트 대신 그 서비스로 간다. 꺼져 있으면 기동에 시간이 든다
 #   (Basalt 0.9 약 14초 · 2026-12-19 vLLM 에서 옮김) — 스튜디오는 실행 전에 띄워 두고(llm-backend acquireLlm), 터미널에서는 여기서 기다린다.
+# [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — 나노는 hosts.<호스트>.nano 가 있는 상자마다(hosts/nano-install <호스트>).
+#   관문 경로 = gpu2 는 nano(예전 이름) · gpu1 은 nano-gpu1(hosts/gate-install) · 로컬 터널 포트 = 18097 · 18098(앱 llm-backend 와 같음).
 NANO=0; REMOTE_PORT=8091; START_WAIT=30
 if [ "$MODEL" = mistral-5-nano ]; then
-  [ "$LLM_HOST" = gpu2 ] || { echo "❌ 미스트랄 5 나노는 gpu2 에서만 돈다 — QWEN_LOCAL_HOST=gpu2" >&2; exit 1; }
-  [ -n "${M_gpu2_NANO:-}" ] || { echo "❌ 머신 설정에 hosts.gpu2.nano 가 없다 — hosts/gpu2-nano-install" >&2; exit 1; }
+  case "$LLM_HOST" in gpu1|gpu2) ;; *) echo "❌ 미스트랄 5 나노는 gpu1 · gpu2 에서만 돈다 — QWEN_LOCAL_HOST=gpu1|gpu2" >&2; exit 1 ;; esac
+  NANO_DIR_H="$(eval echo "\${M_${LLM_HOST}_NANO:-}")"
+  [ -n "$NANO_DIR_H" ] || { echo "❌ 머신 설정에 hosts.$LLM_HOST.nano 가 없다 — hosts/nano-install $LLM_HOST" >&2; exit 1; }
   NANO=1; REMOTE_PORT=8095; START_WAIT=120
-  LLM_UNIT="$M_gpu2_UNITS-nano"; LLM_INSTALL=hosts/gpu2-nano-install; LLM_ROUTE=nano; LLM_NAME="$LLM_NAME 나노"
-  PORT="${QWEN_LOCAL_PORT:-18097}"
+  LLM_UNIT="$(eval echo "\$M_${LLM_HOST}_UNITS")-nano"; LLM_INSTALL="hosts/nano-install $LLM_HOST"; LLM_NAME="$LLM_NAME 나노"
+  if [ "$LLM_HOST" = gpu2 ]; then LLM_ROUTE=nano; PORT="${QWEN_LOCAL_PORT:-18097}"; else LLM_ROUTE=nano-gpu1; PORT="${QWEN_LOCAL_PORT:-18098}"; fi
 fi
 # [WHY 2026-12-09] 생각 수준(QWEN_LOCAL_THINK=false|low|medium|high — 스튜디오 Code 헤더 «생각 수준»).
 #   MAX_THINKING_TOKENS=0 은 Claude Code 에서 «생각 없이 시작»(번들 문서 문자열).
@@ -117,7 +120,7 @@ if [ "${QWEN_LOCAL_GATE:-1}" != 0 ] && [ "$LLM_HOST" != mac ] && [ -z "${QWEN_LO
   for g in http://127.0.0.1:18444 "http://$M_gpu1_WG:18450" http://127.0.0.1:18451; do gate_ok "$g" && { GATE="$g"; break; }; done
   # [WHY 2026-12-18] 나노 경로(/nano)는 hosts.gpu2.nano 를 넣고 hosts/gate-install 을 다시 돌려야 생긴다 — 관문 /health 의 hosts 에
   #   없으면 관문을 쓰지 않고 예전 길(ssh 터널)로. 안 보면 404 를 «뜨는 중»으로 알고 10분을 기다린다.
-  if [ -n "$GATE" ] && [ "$NANO" = 1 ] && ! curl -sf -m 3 "$GATE/health" | python3 -c 'import json,sys; sys.exit(0 if "nano" in (json.load(sys.stdin).get("hosts") or {}) else 1)' 2>/dev/null; then
+  if [ -n "$GATE" ] && [ "$NANO" = 1 ] && ! curl -sf -m 3 "$GATE/health" | R="$LLM_ROUTE" python3 -c 'import json,os,sys; sys.exit(0 if os.environ["R"] in (json.load(sys.stdin).get("hosts") or {}) else 1)' 2>/dev/null; then
     echo "⚠ 관문에 나노 경로가 없다(hosts/gate-install 을 다시) — ssh 터널로 간다"
     GATE=""
   fi

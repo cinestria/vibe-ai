@@ -93,12 +93,13 @@ CLI `bin/llm-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/<
   고친다(실행 시작 때 자동 · 비밀번호 불필요). 그동안은 중계가 터널로 보낸다.
 - `hosts/mac-wg status` = 핸드셰이크 · WireGuard 쪽 포트.
 
-## gpu2 미스트랄 5 나노
+## 미스트랄 5 나노(gpu1 · gpu2)
 
 | 항목 | 지금 어떻게 도나 |
 | :--- | :--- |
-| 무엇 | Basalt 0.9.0(Qwen4 와 같은 묶음) + 팩 `Mistral-5-Nano-Preview-MXFP4.basalt`(MXFP4 전문가 + MXFP8 투영 · 55.15GiB) — 팩은 무게 `mistralai/NemoChonk-Nano-95B-A7B-Preview`(고정 판 · 63GB)를 묶음과 같은 커밋의 Basalt 소스 변환기(`tools/convert/convert.py` · 배포 묶음엔 없다)로 바꾼 것(약 2분). 판 · 인자 정본 = `hosts/nano/nano-args.sh` · 설치 = `hosts/gpu2-nano-install`(멱등 · `hosts/gpu2-llm-install` 다음 · 설치 폴더 = `machine.json` `hosts.gpu2.nano` — 이 키가 없으면 앱 · 실행기에 나노가 없다). 묶음 판을 올리면 `NANO_BASALT_COMMIT` 도 같이 — 다르면 설치기가 멈춘다 |
-| 자리 | 127.0.0.1:8095 — 관문 경로 `/nano`(gpu2 의 `<유닛 접두>-nano-fwd` 가 직결선 :18097 에서만 넘긴다 · `hosts/gate-install`). 관문이 없거나 관문 `/health` 의 `hosts` 에 `nano` 가 없으면(설치 뒤 `hosts/gate-install` 을 아직 안 돌림) 앱 · 실행기 모두 맥 ssh 터널 18097 로 간다 |
+| 무엇 | Basalt 0.9.0(Qwen4 와 같은 묶음) + 팩 `Mistral-5-Nano-Preview-MXFP4.basalt`(MXFP4 전문가 + MXFP8 투영 · 55.15GiB) — 팩은 무게 `mistralai/NemoChonk-Nano-95B-A7B-Preview`(고정 판 · 63GB)를 묶음과 같은 커밋의 Basalt 소스 변환기(`tools/convert/convert.py` · 배포 묶음엔 없다)로 바꾼 것(약 2분). 판 · 인자 정본 = `hosts/nano/nano-args.sh` · 설치 = `hosts/nano-install <gpu1|gpu2>`(멱등 · 그 상자의 Basalt 설치기 다음 · 설치 폴더 = `machine.json` `hosts.<호스트>.nano` — 이 키가 있는 상자마다 나노가 하나씩 있다 · 하나도 없으면 앱 · 실행기에 나노가 없다). 묶음 판을 올리면 `NANO_BASALT_COMMIT` 도 같이 — 다르면 설치기가 멈춘다 |
+| 자리 | 상자마다 127.0.0.1:8095 — 관문 경로 gpu2 = `/nano`(gpu2 의 `<유닛 접두>-nano-fwd` 가 직결선 :18097 에서만 넘긴다) · gpu1 = `/nano-gpu1`(관문과 같은 상자라 바로) · `hosts/gate-install`. 관문이 없거나 관문 `/health` 의 `hosts` 에 그 경로가 없으면(설치 뒤 `hosts/gate-install` 을 아직 안 돌림) 앱 · 실행기 모두 맥 ssh 터널(gpu2 18097 · gpu1 18098)로 간다 |
+| 고르기 | 작업 호스트를 정하면 그 상자(나노가 없으면 거절). 자동이면 무게가 올라가 있는 상자(같은 대화가 쓰던 곳 먼저) → 떠 있으나 무게만 내린 상자 → 모델 자리가 가장 넉넉한 상자(앱 `llm-backend` `pickNanoHost`) |
 | 켜기 · 내리기 | 유닛 `<유닛>-nano` 는 켜 두지 않는다 — 나노를 고른 첫 요청이 띄운다(앱 `llm-backend` · `bin/llm-local`). 뜨는 데 약 14초(무게 52GiB 4.7초) · 기다림 상한 2분. 15분 동안 요청이 없으면 Basalt 가 무게를 내리고(`--idle-unload 900`), 유휴 타이머 `<유닛>-nano-idle`(1분마다 · `hosts/nano/nano-idle.sh`)가 내려간(`/v1/models` status `unloaded`) 유닛을 끈다 |
 | 메모리 | 무게 52GiB(카드 50.5 · 램 1.5 · 전문가 전부 카드) + KV 공용 풀(대화가 쓴 만큼). 띄우기 전에 그 호스트의 **모델 자리 ≥ 80GB** 를 본다(Basalt 의 50GB 관문과 같은 장부) — 모자라면 띄우지 않고 사유를 보인다. 같은 호스트의 Qwen4 가 올라가 있으면 둘이 같이 쓰므로 자리가 모자라기 쉽다 |
 | 문맥 · 동시성 | `--max-context 1048576`(1M · 모델 학습 길이 · KV 는 위치당 약 6.4KB 공용 풀이라 쓴 만큼만) · `--max-running 4`(묶어 돈다) · MTP 추측 4토큰(기본) · `--fit-max-tokens` · `--vision dynamic` · 모델 이름 `--alias mistral-5-nano` |
@@ -160,10 +161,10 @@ gpu1 서비스 = Cloudflare Access 뒤(서비스 토큰) · 그림·대화 = R2(
 | 호스트 이름 · 주소 · 유닛 이름 | 문서가 아니라 `~/.config/vibe-ai/machine.json`(견본 `local.example/machine.json`) |
 | 관문 포트 · 길 | 맥 ↔ 원격 경로 절 + GATE |
 | 맥 예비(인자 · 유휴 · 실측) | 맥 예비 호스트 절 — `hosts/mac-llm` 머리말 |
-| 나노(판 · 인자 · 패치 · 유휴) | gpu2 미스트랄 5 나노 절 — 정본 `hosts/nano/nano-args.sh` |
+| 나노(판 · 인자 · 패치 · 유휴) | 미스트랄 5 나노 절 — 정본 `hosts/nano/nano-args.sh` |
 | 그림 · 영상 · 배포본 운영 | 그림 · 영상 · 배포본 절 |
 | 실행 폴더 구조(sandbox/<id> · 권한) | 실행 폴더 구조 절 — `app/src/lib/server/local-agent-paths.ts` |
 
 정본 코드 경로: `hosts/lib/basalt-args.sh` · `hosts/gpu1-services-install` · `hosts/gpu2-llm-install` ·
-`hosts/gpu2-nano-install` · `hosts/nano/` · `hosts/mac-llm` · `hosts/mac-wg` · `bin/llm-local` · `app/src/lib/server/host-budget.ts` ·
+`hosts/nano-install` · `hosts/nano/` · `hosts/mac-llm` · `hosts/mac-wg` · `bin/llm-local` · `app/src/lib/server/host-budget.ts` ·
 `app/src/lib/server/llm-backend.ts` · `app/src/lib/server/machine.ts` · `app/src/lib/server/local-agent-paths.ts`

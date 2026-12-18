@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
-# gpu2-nano-install — gpu2 에 미스트랄 5 나노(Basalt)를 systemd 사용자 서비스 <units>-nano(127.0.0.1:8095)로 설치·갱신한다(멱등).
+# nano-install <gpu1|gpu2> — 그 상자에 미스트랄 5 나노(Basalt)를 systemd 사용자 서비스 <units>-nano(127.0.0.1:8095)로 설치·갱신한다(멱등).
 #   유닛은 켜 두지 않는다 — 앱(llm-backend serviceBase)과 bin/llm-local 이 자리를 본 뒤 필요할 때 띄우고, Basalt 가 NANO_IDLE_S 초 놀면
 #   무게를 내리며(--idle-unload), 유휴 타이머 <units>-nano-idle(1분마다 · hosts/nano/nano-idle.sh)가 내려간 유닛을 끈다.
-#   설치 폴더 = ~/.config/vibe-ai/machine.json hosts.gpu2.nano · 팩 · 인자 정본 = hosts/nano/nano-args.sh ·
-#   Basalt 묶음 = hosts/lib/basalt-args.sh 의 BASALT_VERSION_DIR(Qwen4 와 같은 것 — hosts/gpu2-llm-install 이 먼저 깔아 둔다).
-#   관문 경로 /nano 와 직결선 넘김(<unit_prefix>-nano-fwd)은 hosts/gate-install 이 만든다 — 이 설치기 뒤에 한 번 돌린다.
+#   설치 폴더 = ~/.config/vibe-ai/machine.json hosts.<호스트>.nano · 팩 · 인자 정본 = hosts/nano/nano-args.sh ·
+#   Basalt 묶음 = hosts/lib/basalt-args.sh 의 BASALT_VERSION_DIR(Qwen4 와 같은 것 — gpu1 = hosts/gpu1-services-install ·
+#   gpu2 = hosts/gpu2-llm-install 이 먼저 깔아 둔다). 관문 경로(gpu2 = /nano + 직결선 넘김 <unit_prefix>-nano-fwd · gpu1 = /nano-gpu1)는
+#   hosts/gate-install 이 만든다 — 이 설치기 뒤에 한 번 돌린다.
+# [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — gpu2-nano-install 을 호스트를 받는 설치기로 바꿨다.
 # [WHY 2026-12-19] 사용자 «Basalt 0.9 … 확인해봐» → «옮겨 줘». vLLM 포크 + GB10 패치(빌드 약 25분 · 헤더 · torch)를 Basalt 0.9.0 으로
 #   바꿨다(근거 = hosts/nano/nano-args.sh). 단계(이미 된 것은 건너뛴다): ① 묶음 확인 ② 묶음과 같은 커밋의 Basalt 소스(변환기)
 #   ③ 무게(고정 판 · 63GB) ④ 팩 변환(약 2분) ⑤ serve.sh · 유닛 · 유휴 타이머.
 #   🔑 메모리: 떠 있으면 무게 52GiB + KV — 앱은 그 호스트의 모델 자리가 넉넉할 때만 띄운다(llm-backend SERVICES.nano.needGb).
-# 사용: hosts/gpu2-nano-install   (처음엔 무게 받기로 10분 남짓)
+# 사용: hosts/nano-install gpu2   (처음엔 무게 받기로 10분 남짓)
 set -euo pipefail
-[ $# -eq 0 ] || { echo "❌ 인자를 받지 않는다" >&2; exit 2; }
+H="${1:-}"
+[ $# -eq 1 ] && { [ "$H" = gpu1 ] || [ "$H" = gpu2 ]; } || { echo "❌ 사용: hosts/nano-install <gpu1|gpu2>" >&2; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/hosts/lib/basalt-args.sh"
 eval "$(python3 -I "$ROOT/bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — ssh 별칭·유닛 이름·나노 폴더(M_*)
-: "${M_gpu2_NANO:?~/.config/vibe-ai/machine.json 에 hosts.gpu2.nano(나노 설치 폴더 · 예 ~/mistral5)가 없다}"
-REL="${M_gpu2_NANO#\~/}"   # scp 는 홈 기준 상대 경로로
-[ "$REL" != "$M_gpu2_NANO" ] || [[ "$M_gpu2_NANO" = /* ]] || { echo "❌ hosts.gpu2.nano 는 ~/… 또는 절대 경로" >&2; exit 2; }
+NANO_DIR="$(eval echo "\${M_${H}_NANO:-}")"; SSH_H="$(eval echo "\$M_${H}_SSH")"; UNITS_H="$(eval echo "\$M_${H}_UNITS")"
+[ -n "$NANO_DIR" ] || { echo "❌ ~/.config/vibe-ai/machine.json 에 hosts.$H.nano(나노 설치 폴더 · 예 ~/mistral5)가 없다" >&2; exit 2; }
+REL="${NANO_DIR#\~/}"   # scp 는 홈 기준 상대 경로로
+[ "$REL" != "$NANO_DIR" ] || [[ "$NANO_DIR" = /* ]] || { echo "❌ hosts.$H.nano 는 ~/… 또는 절대 경로" >&2; exit 2; }
 
-ssh "$M_gpu2_SSH" "mkdir -p '$REL'"
-scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/nano-idle.sh" "$M_gpu2_SSH:$REL/"
+ssh "$SSH_H" "mkdir -p '$REL'"
+scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/nano-idle.sh" "$SSH_H:$REL/"
 
-ssh "$M_gpu2_SSH" "D='$REL' UNITS='$M_gpu2_UNITS' BASALT_VERSION_DIR='$BASALT_VERSION_DIR' bash -s" <<'REMOTE'
+ssh "$SSH_H" "D='$REL' UNITS='$UNITS_H' BASALT_VERSION_DIR='$BASALT_VERSION_DIR' bash -s" <<'REMOTE'
 set -euo pipefail
 cd ~; D="$(cd "$D" && pwd)"
 . "$D/nano-args.sh"
@@ -30,7 +34,7 @@ cd ~; D="$(cd "$D" && pwd)"
 
 echo "── ① Basalt 묶음 $BASALT_VERSION_DIR"
 BD="$HOME/$BASALT_VERSION_DIR"
-[ -x "$BD/bin/basalt" ] && [ -x "$BD/.venv/bin/python" ] || { echo "❌ $BD(또는 그 .venv)가 없다 — hosts/gpu2-llm-install 을 먼저" >&2; exit 1; }
+[ -x "$BD/bin/basalt" ] && [ -x "$BD/.venv/bin/python" ] || { echo "❌ $BD(또는 그 .venv)가 없다 — hosts/gpu1-services-install · hosts/gpu2-llm-install 을 먼저" >&2; exit 1; }
 VER="$("$BD/bin/basalt" --version)"
 
 echo "── ② Basalt 소스(변환기) $VER = ${NANO_BASALT_COMMIT:0:9}"
@@ -63,7 +67,7 @@ echo "── ⑤ serve.sh · 유닛 $UNITS-nano · 유휴 타이머"
 chmod +x "$D/nano-idle.sh"
 cat >"$D/serve.sh" <<EOF
 #!/usr/bin/env bash
-# 정본 = vibe-ai hosts/gpu2-nano-install — 고치지 말고 설치기를 다시 돌린다.
+# 정본 = vibe-ai hosts/nano-install — 고치지 말고 설치기를 다시 돌린다.
 . "$D/nano-args.sh"
 cd "$BD"
 exec bin/basalt serve "$P" "\${NANO_ARGS[@]}"
@@ -71,7 +75,7 @@ EOF
 U=~/.config/systemd/user; mkdir -p "$U"
 cat >"$U/$UNITS-nano.service" <<EOF
 [Unit]
-Description=미스트랄 5 나노 Basalt 127.0.0.1:8095 (필요할 때 · 정본 = vibe-ai hosts/gpu2-nano-install)
+Description=미스트랄 5 나노 Basalt 127.0.0.1:8095 (필요할 때 · 정본 = vibe-ai hosts/nano-install)
 
 [Service]
 ExecStart=/bin/bash $D/serve.sh
@@ -83,7 +87,7 @@ OOMScoreAdjust=1000
 EOF
 cat >"$U/$UNITS-nano-idle.service" <<EOF
 [Unit]
-Description=미스트랄 5 나노 유휴 내림 (정본 = vibe-ai hosts/gpu2-nano-install)
+Description=미스트랄 5 나노 유휴 내림 (정본 = vibe-ai hosts/nano-install)
 
 [Service]
 Type=oneshot
@@ -91,7 +95,7 @@ ExecStart=/bin/bash $D/nano-idle.sh $UNITS-nano
 EOF
 cat >"$U/$UNITS-nano-idle.timer" <<EOF
 [Unit]
-Description=미스트랄 5 나노 유휴 내림 1분마다 (정본 = vibe-ai hosts/gpu2-nano-install)
+Description=미스트랄 5 나노 유휴 내림 1분마다 (정본 = vibe-ai hosts/nano-install)
 
 [Timer]
 OnBootSec=2min

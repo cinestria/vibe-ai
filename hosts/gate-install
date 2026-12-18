@@ -11,7 +11,7 @@
 #   토큰은 맥에서 만들어(없을 때) 양쪽에 둔다: 맥 ~/.config/vibe-ai/gate-token · gpu1 ~/.config/vibe-gate/token (둘 다 600).
 #   KillMode=process — 관문이 필요할 때 띄운 ollama 는 관문을 다시 띄워도 살아남는다.
 # [WHY 2026-12-18] 사용자 «Code 와 챗에서 미스트랄5 나노 선택» — machine.json 에 hosts.gpu2.nano 가 있으면 관문 경로 /nano 를 더한다
-#   (gpu2 나노 Basalt 127.0.0.1:8095 ← gpu2 의 <unit_prefix>-nano-fwd 가 직결선 <gpu2 link>:18097 에서만 넘긴다 · 설치 hosts/gpu2-nano-install).
+#   (gpu2 나노 Basalt 127.0.0.1:8095 ← gpu2 의 <unit_prefix>-nano-fwd 가 직결선 <gpu2 link>:18097 에서만 넘긴다 · 설치 hosts/nano-install).
 #   자동 배분(GATE_AUTO)에는 넣지 않는다 — 나노는 다른 모델이라 «아무 호스트»로 섞이면 안 된다. 검사(Granite 미리 판정)는 경로와 상관없이 같다.
 # 사용: hosts/gate-install
 set -euo pipefail
@@ -73,6 +73,11 @@ systemctl --user enable -q "$P-nano-fwd"
 systemctl --user restart "$P-nano-fwd"
 REMOTE
 	NANO_ROUTE=",nano=http://$M_gpu2_LINK:18097"
+fi
+# [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — gpu1 나노는 관문과 같은 상자라 넘김 없이 127.0.0.1:8095. 경로 이름 = nano-gpu1
+#   (gpu2 는 예전 이름 nano 그대로 — 고정 판의 옛 실행기 · 앱이 그 이름으로 찾는다 · 앱 llm-backend nanoRoute 와 같은 규칙).
+if [ -n "${M_gpu1_NANO:-}" ]; then
+	NANO_ROUTE="$NANO_ROUTE,nano-gpu1=http://127.0.0.1:8095"
 fi
 
 echo "── gpu1: 관문"

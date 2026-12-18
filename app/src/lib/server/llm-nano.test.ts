@@ -9,13 +9,16 @@ import { titleParams } from './llm-chat-title';
 
 describe('nanoHostError', () => {
 	it('머신 설정에 없으면 거절', () => {
-		expect(nanoHostError('auto', false)).toMatch(/hosts\.gpu2\.nano/);
+		expect(nanoHostError('auto', [])).toMatch(/hosts\.<호스트>\.nano/);
 	});
-	it('자동 · gpu2 만 받는다', () => {
-		expect(nanoHostError('auto', true)).toBeNull();
-		expect(nanoHostError('gpu2', true)).toBeNull();
-		expect(nanoHostError('gpu1', true)).toMatch(/에서만 돈다/);
-		expect(nanoHostError('mac', true)).toMatch(/에서만 돈다/);
+	it('자동 · 나노가 깔린 상자만 받는다', () => {
+		expect(nanoHostError('auto', ['gpu2'])).toBeNull();
+		expect(nanoHostError('gpu2', ['gpu2'])).toBeNull();
+		expect(nanoHostError('gpu1', ['gpu2'])).toMatch(/에서만 돈다/);
+		expect(nanoHostError('mac', ['gpu2'])).toMatch(/에서만 돈다/);
+		// [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — 두 상자 다 깔려 있으면 어느 쪽이든
+		expect(nanoHostError('gpu1', ['gpu1', 'gpu2'])).toBeNull();
+		expect(nanoHostError('mac', ['gpu1', 'gpu2'])).toMatch(/에서만 돈다/);
 	});
 });
 

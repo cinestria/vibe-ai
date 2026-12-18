@@ -1,4 +1,4 @@
-# nano-args.sh — 미스트랄 5 나노(gpu2 · Basalt) 팩 · 인자 정본. 읽는 곳: hosts/gpu2-nano-install.
+# nano-args.sh — 미스트랄 5 나노(gpu2 · Basalt) 팩 · 인자 정본. 읽는 곳: hosts/nano-install.
 # [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 처음엔 Mistral 의 vLLM 포크 + GB10 패치로 돌렸다(TRIED).
 # [WHY 2026-12-19] 사용자 «Basalt 0.9 … 확인해봐» → «옮겨 줘». Basalt 0.9.0 이 나노(`mistral5`)를 공식 지원 ⇒ Qwen4 와 같은 묶음
 #   (hosts/lib/basalt-args.sh 의 BASALT_VERSION_DIR)으로 돈다. gpu2 실측(노트 m5n2gb): 적재 4.7초(vLLM 약 2분) · 한 요청 46~55 t/s(vLLM 약 30) ·

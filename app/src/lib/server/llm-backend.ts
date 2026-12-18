@@ -5,7 +5,7 @@ import * as env from '$app/env/private' // [WHY 2026-12-11] SvelteKit 3 — 선�
 import { forgetGate, gateBase, gateHasRoute, gateHeaders, isGateUrl } from './gate'
 import { loadHostBudget } from './host-budget'
 import { toolHome } from './target'
-import { hostCfg, hostId, hostLabel, machine, type GpuHost } from './machine'
+import { GPU_HOSTS, hostCfg, hostId, hostLabel, machine, type GpuHost } from './machine'
 
 /**
  * gpu1 의 로컬 서비스 두 개에 닿는 길 — 스튜디오 서버가 서비스마다 ssh 터널을 직접 연다.
@@ -77,11 +77,11 @@ type Service = {
 	localPort: number
 	remotePort: number
 	health: string
-	envUrl: 'GPU1_LLM_URL' | 'GPU2_LLM_URL' | 'NANO_LLM_URL' | 'IMAGE_URL' | 'SEARX_URL' // src/env.ts 에 선언된 이름
+	envUrl: 'GPU1_LLM_URL' | 'GPU2_LLM_URL' | 'NANO_LLM_URL' | 'NANO_GPU1_LLM_URL' | 'IMAGE_URL' | 'SEARX_URL' // src/env.ts 에 선언된 이름
 	/** 꺼져 있을 때 띄우는 systemd 사용자 유닛의 꼬리 — 유닛 = <machine.json hosts.<host>.units>-<unit> (`hosts/gpu1-services-install` · `hosts/gpu2-llm-install` 이 설치). */
 	unit: 'basalt' | 'image' | 'searxng' | 'nano'
 	/** 관문 경로 — 'host' = 그 호스트의 gate_route(machine.json) · 나머지는 고정 이름(hosts/gate-install 의 GATE_HOSTS) */
-	gate: 'host' | 'image' | 'searx' | 'nano'
+	gate: 'host' | 'image' | 'searx' | 'nano' | 'nano-gpu1'
 	/** 유닛이 없을 때 알려 줄 설치기(hosts/<이것>) — 없으면 호스트의 기본 설치기 */
 	installer?: string
 	/** 유닛을 띄운 뒤 응답을 기다리는 상한 — 없으면 30초(Basalt 는 --lazy 라 API 가 몇 초면 선다) */
@@ -124,7 +124,7 @@ const SERVICES = {
 		unit: 'image',
 		gate: 'image'
 	},
-	// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택해서 추론» — gpu2 의 나노 서비스(`hosts/gpu2-nano-install`).
+	// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택해서 추론» — gpu2 의 나노 서비스(`hosts/nano-install`).
 	//   무게가 커서(52GiB) 유닛을 필요할 때 띄우고 유휴 타이머(<units>-nano-idle)가 내린다. 띄우기 전에 그 호스트의 모델 자리(needGb)를
 	//   본다 — 모른 채 올리면 잡이 OOM 으로 죽는다.
 	// [WHY 2026-12-19] 사용자 «Basalt 0.9 … 옮겨 줘» — vLLM 포크에서 Basalt 0.9.0 으로. 뜨는 데 약 14초(vLLM 약 2분) ⇒ 기다림 2분.
@@ -137,7 +137,22 @@ const SERVICES = {
 		envUrl: 'NANO_LLM_URL',
 		unit: 'nano',
 		gate: 'nano',
-		installer: 'gpu2-nano-install',
+		installer: 'nano-install gpu2',
+		startWaitMs: 120_000,
+		needGb: NANO_NEED_GB
+	},
+	// [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — gpu1 의 나노(같은 설치기 · hosts/nano-install gpu1). 관문과 같은 상자라
+	//   관문 경로 nano-gpu1 → 127.0.0.1:8095. gpu2 의 경로 이름(nano)은 예전 그대로 둔다(고정 판의 옛 실행기가 그 이름으로 찾는다).
+	nanoGpu1: {
+		label: '미스트랄 5 나노',
+		host: 'gpu1',
+		localPort: 18098,
+		remotePort: 8095,
+		health: '/health',
+		envUrl: 'NANO_GPU1_LLM_URL',
+		unit: 'nano',
+		gate: 'nano-gpu1',
+		installer: 'nano-install gpu1',
 		startWaitMs: 120_000,
 		needGb: NANO_NEED_GB
 	},
@@ -169,6 +184,7 @@ const state: Record<Key, State> = {
 	llm: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	llmGpu2: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	nano: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
+	nanoGpu1: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	searx: { okAt: 0, tunnel: null, tunnelErr: '', opening: null },
 	image: { okAt: 0, tunnel: null, tunnelErr: '', opening: null }
 }
@@ -178,7 +194,7 @@ export function markReachable(k: Key = 'llm') {
 }
 /** 실패 뒤 «다시 확인». 'llm' = LLM 호스트 전부(소비자는 어느 호스트로 갔는지 모른다 — 다음 고르기가 상태를 새로 읽는다). */
 export function forgetReachable(k: Key = 'llm') {
-	for (const x of k === 'llm' ? [...LLM_KEYS, 'nano' as const] : [k]) state[x].okAt = 0
+	for (const x of k === 'llm' ? [...LLM_KEYS, 'nano' as const, 'nanoGpu1' as const] : [k]) state[x].okAt = 0
 	forgetGate()
 	if (k === 'llm') statusCache.clear()
 }
@@ -313,7 +329,7 @@ async function serviceBase(k: Key): Promise<string> {
 	if (!env[s.envUrl] && !(k === 'llm' && env.OLLAMA_URL)) {
 		const gate = await gateBase()
 		// 고정 경로(나노)는 관문에 그 경로가 있을 때만 — 아직 hosts/gate-install 을 안 돌렸으면 예전 길(터널)로
-		if (gate && (SERVICES[k].gate !== 'nano' || (await gateHasRoute(gate, 'nano')))) return gateServiceBase(k, gate)
+		if (gate && (!isNanoKey(k) || (await gateHasRoute(gate, routeOf(SERVICES[k]))))) return gateServiceBase(k, gate)
 	}
 	const base = baseUrl(k)
 	if (!base) throw new LlmUnavailable(`${where(s)} 주소(${s.envUrl})가 없다 — 배포본은 ssh 터널을 못 연다`)
@@ -507,71 +523,94 @@ export const NANO_MODEL = 'mistral-5-nano'
 /** 나노 서비스의 문맥 한도 — hosts/nano/nano-args.sh 의 NANO_MAX_LEN 과 같은 값 */
 export const NANO_CTX = 1048576
 export const isNanoModel = (m: unknown): boolean => m === NANO_MODEL
-export function nanoEnabled(): boolean {
+// [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — 나노는 machine.json hosts.<호스트>.nano(설치 폴더)가 있는 상자마다 하나씩
+//   (hosts/nano-install <호스트>). 자동이면 무게가 올라가 있는 곳 → 같은 대화가 쓰던 곳 → 자리가 넉넉한 곳 순으로 고른다.
+const NANO_KEYS = { gpu1: 'nanoGpu1', gpu2: 'nano' } as const satisfies Record<GpuHost, Key>
+const isNanoKey = (k: Key) => k === 'nano' || k === 'nanoGpu1'
+/** 나노가 깔린 상자(역할 이름) — machine.json hosts.<호스트>.nano 가 있는 곳. */
+export function nanoHosts(): GpuHost[] {
 	try {
-		return typeof hostCfg('gpu2').nano === 'string' && !!hostCfg('gpu2').nano
+		return GPU_HOSTS.filter((h) => typeof hostCfg(h).nano === 'string' && !!hostCfg(h).nano)
 	} catch {
-		return false
+		return []
 	}
 }
-/** 순수 판단(시험 대상) — 나노를 고른 요청의 호스트 선택이 맞는지. 맞으면 null, 아니면 사유. */
-export function nanoHostError(only: string, enabled: boolean): string | null {
-	if (!enabled) return '미스트랄 5 나노가 이 머신 묶음에 없다(machine.json hosts.gpu2.nano · hosts/gpu2-nano-install)'
-	if (only !== 'auto' && only !== 'gpu2') return `미스트랄 5 나노는 ${hostLabel('gpu2')} 에서만 돈다 — 작업 호스트를 자동이나 ${hostLabel('gpu2')} 로`
+export const nanoEnabled = (): boolean => nanoHosts().length > 0
+/** 순수 판단(시험 대상) — 나노를 고른 요청의 호스트 선택이 맞는지. hosts = 나노가 깔린 상자. 맞으면 null, 아니면 사유. */
+export function nanoHostError(only: string, hosts: readonly string[]): string | null {
+	if (!hosts.length) return '미스트랄 5 나노가 이 머신 묶음에 없다(machine.json hosts.<호스트>.nano · hosts/nano-install)'
+	if (only !== 'auto' && !hosts.includes(only))
+		return `미스트랄 5 나노는 ${hosts.map(hostLabel).join(' · ')} 에서만 돈다 — 작업 호스트를 자동이나 그중 하나로`
 	return null
 }
 /** 나노에 닿는 주소 — 띄우지 않는다(관문 길이면 관문으로). */
-async function nanoPeekBase(): Promise<string | null> {
-	let gate = env.NANO_LLM_URL ? null : await gateBase()
-	if (gate && !(await gateHasRoute(gate, routeOf(SERVICES.nano)))) gate = null
-	return gate ? `${gate}/${routeOf(SERVICES.nano)}` : baseUrl('nano')
+async function nanoPeekBase(h: GpuHost): Promise<string | null> {
+	const k = NANO_KEYS[h]
+	let gate = env[SERVICES[k].envUrl] ? null : await gateBase()
+	if (gate && !(await gateHasRoute(gate, routeOf(SERVICES[k])))) gate = null
+	return gate ? `${gate}/${routeOf(SERVICES[k])}` : baseUrl(k)
 }
 /** 나노 상태 — down = 유닛이 꺼짐 · unloaded = 떠 있으나 무게를 내림(--idle-unload 뒤 유휴 타이머가 끄기 전) · loading · loaded.
- *  띄우지 않는다. 화면(«올라감»/«내려감» · 머신 상태 AI 모델 칸)용. */
-export async function nanoStatus(): Promise<'down' | 'unloaded' | 'loading' | 'loaded'> {
-	if (!nanoEnabled()) return 'down'
+ *  띄우지 않는다. 화면(«올라감»/«내려감» · 머신 상태 AI 모델 칸)과 자동 고르기용. */
+export async function nanoStatus(h: GpuHost): Promise<'down' | 'unloaded' | 'loading' | 'loaded'> {
+	if (!nanoHosts().includes(h)) return 'down'
 	try {
-		const base = await nanoPeekBase()
+		const base = await nanoPeekBase(h)
 		if (!base) return 'down'
 		const r = await svcFetch(base + '/health', { signal: AbortSignal.timeout(3_000) })
 		if (!r.ok) return 'down'
-		const h = (await r.json().catch(() => ({}))) as { loaded?: boolean; loading?: boolean }
-		return h.loading ? 'loading' : h.loaded ? 'loaded' : 'unloaded'
+		const j = (await r.json().catch(() => ({}))) as { loaded?: boolean; loading?: boolean }
+		return j.loading ? 'loading' : j.loaded ? 'loaded' : 'unloaded'
 	} catch {
 		return 'down'
 	}
 }
-/** 나노가 지금 떠 있나(무게가 올라가 있거나 올리는 중). */
+/** 나노가 어느 상자에든 떠 있나(무게가 올라가 있거나 올리는 중). */
 export async function nanoUp(): Promise<boolean> {
-	const st = await nanoStatus()
-	return st === 'loaded' || st === 'loading'
+	const sts = await Promise.all(nanoHosts().map(nanoStatus))
+	return sts.some((st) => st === 'loaded' || st === 'loading')
 }
-// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — 머신 상태 gpu2 «AI 모델» 칸에서 나노도 올리고 내린다.
+const nanoSticky = new Map<string, GpuHost>() // 대화(세션) → 나노 상자 — 같은 대화는 프롬프트 캐시가 있는 곳으로
+/** 자동일 때 나노 상자 고르기 — 올라간 곳(같은 대화가 쓰던 곳 먼저) → 떠 있으나 무게만 내린 곳 → 모델 자리가 가장 넉넉한 곳. */
+async function pickNanoHost(hosts: GpuHost[], session?: string): Promise<GpuHost> {
+	if (hosts.length === 1) return hosts[0]
+	const sts = await Promise.all(hosts.map(async (h) => ({ h, st: await nanoStatus(h) })))
+	const prefer = session ? nanoSticky.get(session) : undefined
+	const hot = sts.filter((x) => x.st === 'loaded' || x.st === 'loading')
+	if (hot.length) return (hot.find((x) => x.h === prefer) ?? hot[0]).h
+	const warm = sts.find((x) => x.st === 'unloaded')
+	if (warm) return warm.h
+	const free = await schedFreeGb().catch(() => new Map<string, number>())
+	return [...hosts].sort((a, b) => (free.get(b) ?? -1) - (free.get(a) ?? -1))[0]
+}
+// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — 머신 상태 «AI 모델» 칸에서 나노도 올리고 내린다.
 //   올리기 = 요청 길과 같은 serviceBase(자리 needGb 확인 → 유닛 기동 → 응답 기다림). 유닛은 떠 있는데 무게만 내려간 동안이면
 //   자리를 직접 본 뒤 /load. 내리기 = /unload — 무게가 내려가면 유휴 타이머(hosts/nano/nano-idle.sh)가 1분 안에 유닛을 끈다.
-export async function nanoControl(action: 'load' | 'unload'): Promise<unknown> {
-	if (!nanoEnabled()) throw new LlmUnavailable(nanoHostError('gpu2', false) ?? '나노가 없다')
-	const st = await nanoStatus()
+export async function nanoControl(h: GpuHost, action: 'load' | 'unload'): Promise<unknown> {
+	const why = nanoHostError(h, nanoHosts())
+	if (why) throw new LlmUnavailable(why)
+	const k = NANO_KEYS[h]
+	const st = await nanoStatus(h)
 	if (action === 'unload') {
 		if (st === 'down' || st === 'unloaded') return { ok: true, already: true }
-		const base = await nanoPeekBase()
+		const base = await nanoPeekBase(h)
 		const r = await svcFetch(`${base}/unload`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15_000) })
-		state.nano.okAt = 0
+		state[k].okAt = 0
 		if (!r.ok) throw new Error(`나노 unload 실패(${r.status})`)
 		return r.json().catch(() => ({}))
 	}
 	if (st === 'loaded' || st === 'loading') return { ok: true, already: true }
 	if (st === 'unloaded') {
-		const need = SERVICES.nano.needGb ?? 0
-		const room = (await schedFreeGb()).get(SERVICES.nano.host)
+		const need = SERVICES[k].needGb ?? 0
+		const room = (await schedFreeGb()).get(h)
 		if (room === undefined || room < need)
-			throw new LlmUnavailable(`${where(SERVICES.nano)} 를 올릴 자리가 없다 — 필요 ${need}GB · ${hostLabel(SERVICES.nano.host)} 여유 ${room === undefined ? '?' : room.toFixed(1)}GB`)
-		const base = await nanoPeekBase()
+			throw new LlmUnavailable(`${where(SERVICES[k])} 를 올릴 자리가 없다 — 필요 ${need}GB · ${hostLabel(h)} 여유 ${room === undefined ? '?' : room.toFixed(1)}GB`)
+		const base = await nanoPeekBase(h)
 		const r = await svcFetch(`${base}/load`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(180_000) })
 		if (!r.ok) throw new Error(`나노 load 실패(${r.status})`)
 		return r.json().catch(() => ({}))
 	}
-	await serviceBase('nano') // 꺼져 있으면 자리를 보고 유닛을 띄운다(--lazy 가 없어 뜨면서 무게를 올린다)
+	await serviceBase(k) // 꺼져 있으면 자리를 보고 유닛을 띄운다(--lazy 가 없어 뜨면서 무게를 올린다)
 	return { ok: true, started: true }
 }
 /** 나노 무게 크기(GB) — 머신 상태 칸 표시용(hosts/nano/nano-args.sh 실측 52GiB · KV 는 대화가 쓴 만큼 더). */
@@ -604,6 +643,7 @@ export async function acquireLlm(
 		/** 새 실행처럼 세션 id 가 고른 뒤에 생길 때 — 그 id 를 이 호스트에 붙인다(맥 예비에는 안 붙인다 — 캐시 논의가 없다). */
 		bind: (sid: string) => {
 			if (p.key) stickySet(sid, p.key)
+			if (p.nanoHost) nanoSticky.set(sid, p.nanoHost)
 		}
 	}
 }
@@ -670,14 +710,17 @@ async function macStart(): Promise<string> {
 // [WHY 2026-12-09] 사용자 «gpu2에서 작업할건지 gpu1에서 작업할건지도 · 자동선택도». 호스트를 정해도 같은 규칙을 그 한 곳에만 건다 —
 //   올라가 있으면(바빠도) 그곳, 꺼져 있으면 그 호스트의 잡 대기열 예산 여유 ≥ LOAD_NEED_GB 일 때만 올린다(아니면 사유를 담아 실패).
 //   정한 호스트가 못 쓰면 다른 호스트로 넘기지 않는다 — 사람이 고른 것을 조용히 바꾸면 그 선택이 무엇을 했는지 알 수 없다.
-async function pickHost(only: LlmHostChoice = 'auto', session?: string, model?: string): Promise<{ key?: LlmKey; host: string; base: string }> {
+async function pickHost(only: LlmHostChoice = 'auto', session?: string, model?: string): Promise<{ key?: LlmKey; nanoHost?: GpuHost; host: string; base: string }> {
 	// [WHY 2026-12-10] 맥 예비 — 배분(SERVICES·터널·예산) 없이 hosts/mac-llm start 후 직접 붙는다. Basalt 호스트와 경쟁하지 않는다.
 	only = hostChoice(only) ?? only // 저장된 옛 이름
 	// [WHY 2026-12-18] 나노 — Basalt 배분을 타지 않는다(held/sticky 없음 · 호스트 하나). 자리 확인 · 기동은 serviceBase('nano').
 	if (isNanoModel(model)) {
-		const why = nanoHostError(only, nanoEnabled())
+		const hs = nanoHosts()
+		const why = nanoHostError(only, hs)
 		if (why) throw new LlmUnavailable(why)
-		return { host: 'gpu2', base: await serviceBase('nano') }
+		const h = only === 'auto' ? await pickNanoHost(hs, session) : (only as GpuHost)
+		if (session) nanoSticky.set(session, h)
+		return { host: h, nanoHost: h, base: await serviceBase(NANO_KEYS[h]) }
 	}
 	if (isMacLlm(only)) return { host: 'mac', base: await macStart() }
 	const all = candidates()

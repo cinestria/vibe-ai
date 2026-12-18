@@ -38,6 +38,10 @@ describe('머신 설정 hosts.<h>.models', () => {
 		const m = await load({ nano: '~/n', models });
 		expect(m.hostModels('gpu2')).toEqual(models);
 	});
+	it('gpu1 = 그림 서버 목록 뒤에 붙는 줄 — 기본은 나노 폴더가 있으면 나노만', async () => {
+		expect((await load({})).hostModels('gpu1')).toEqual([]);
+		expect((await load({}, { nano: '~/n' })).hostModels('gpu1').map((x) => x.kind)).toEqual(['nano']);
+	});
 	it('빈 목록이면 칸이 빈다', async () => {
 		const m = await load({ models: [] });
 		expect(m.hostModels('gpu2')).toEqual([]);
@@ -49,6 +53,7 @@ describe('머신 설정 hosts.<h>.models', () => {
 		await expect(bad({ models: [{ id: 'a b', kind: 'basalt', label: 'x' }] })).rejects.toThrow(/id/);
 		await expect(bad({ models: [{ id: 'x', kind: 'basalt', label: 'x' }, { id: 'x', kind: 'nano', label: 'y' }] })).rejects.toThrow(/겹친다/);
 		await expect(bad({ models: [{ id: 'x', kind: 'basalt' }] })).rejects.toThrow(/label/);
-		await expect(bad({}, { models: [{ id: 'n', kind: 'nano', label: 'n' }] })).rejects.toThrow(/gpu2 에만/);
+		await expect(bad({}, { models: [{ id: 'n', kind: 'nano', label: 'n' }] })).rejects.toThrow(/나노 설치 폴더/);
+		await expect(bad({}, { nano: '~/n', models: [{ id: 'q', kind: 'basalt', label: 'q' }] })).rejects.toThrow(/그림 서버/);
 	});
 });

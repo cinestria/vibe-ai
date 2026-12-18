@@ -36,7 +36,7 @@
    ]
   }
  },
- "_hosts": "label = 화면 이름 · ssh = ~/.ssh/config 별칭 · gate_route = 관문 경로 /<이름>/ (관문 GATE_HOSTS 의 이름) · sched = 예산 장부(sched_hosts)의 호스트 이름 · wg = WireGuard 주소 · units = 그 상자의 systemd 사용자 유닛 접두어(<units>-basalt · -image · -searxng) · link = gpu1 ↔ gpu2 직결선에서 gpu2 의 주소(관문이 gpu2 Basalt 로 갈 때). nano = 미스트랄 5 나노(Basalt 팩 · 무게)가 깔린 폴더(gpu2 만 · hosts/gpu2-nano-install) — 없으면 나노를 쓰지 않는다. models = 머신 상태 «AI 모델» 칸에 보일 모델 목록(스튜디오가 모으는 상자 = gpu2 · gpu1 칸은 그림 서버가 모은다) — 항목 = id(화면 · 올리기/내리기 이름) · kind(basalt = 그 상자의 Basalt Qwen4 · nano = 미스트랄 5 나노 · gpu2 만) · label(화면 이름) · use(설명 · 없으면 기본). 없으면 basalt + (nano 폴더가 있으면) nano.",
+ "_hosts": "label = 화면 이름 · ssh = ~/.ssh/config 별칭 · gate_route = 관문 경로 /<이름>/ (관문 GATE_HOSTS 의 이름) · sched = 예산 장부(sched_hosts)의 호스트 이름 · wg = WireGuard 주소 · units = 그 상자의 systemd 사용자 유닛 접두어(<units>-basalt · -image · -searxng) · link = gpu1 ↔ gpu2 직결선에서 gpu2 의 주소(관문이 gpu2 Basalt 로 갈 때). nano = 미스트랄 5 나노(Basalt 팩 · 무게)가 깔린 폴더(hosts/nano-install <호스트>) — 그 상자에 나노가 있다 · 어느 상자에도 없으면 나노를 쓰지 않는다. models = 머신 상태 «AI 모델» 칸에 보일 모델 목록(gpu2 = 이 목록이 전부 · gpu1 = 그림 서버가 모은 목록 뒤에 붙는 줄) — 항목 = id(화면 · 올리기/내리기 이름) · kind(basalt = 그 상자의 Basalt Qwen4 · gpu2 만 · nano = 미스트랄 5 나노 · nano 폴더가 있는 상자만) · label(화면 이름) · use(설명 · 없으면 기본). 없으면 basalt + (nano 폴더가 있으면) nano.",
  "wg": {
   "mac": "10.66.0.1",
   "port": 51820,

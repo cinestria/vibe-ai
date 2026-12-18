@@ -32,15 +32,17 @@ export type HostCfg = {
 	units: string;
 	/** gpu1 ↔ gpu2 직결선에서 이 상자의 주소 */
 	link?: string;
-	/** 미스트랄 5 나노(Basalt 팩 · 무게)가 깔린 폴더 — 있으면 이 상자에 나노 서비스(<units>-nano)가 있다(gpu2 만 · hosts/gpu2-nano-install) */
+	/** 미스트랄 5 나노(Basalt 팩 · 무게)가 깔린 폴더 — 있으면 이 상자에 나노 서비스(<units>-nano)가 있다(hosts/nano-install) */
 	nano?: string;
 	/** 머신 상태 «AI 모델» 칸에 보일 모델(스튜디오가 직접 모으는 상자 = gpu2). 없으면 기본(DEFAULT_MODELS). */
 	models?: HostModel[];
 };
 // [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» → «config 같은걸로 안되나» → «모델 목록 자체를 machine.json으로 빼줘».
 //   그 칸의 목록을 코드에 박지 않고 machine.json hosts.<호스트>.models 로 둔다. 코드에 남는 것 = 종류(kind)마다 상태를 읽고
-//   올리고 내리는 방법뿐 — basalt = 그 상자의 Basalt Qwen4(<units>-basalt) · nano = 미스트랄 5 나노 서비스(gpu2 만 · hosts.gpu2.nano).
-//   gpu1 칸은 그 상자의 그림 서버(hosts/image/qwen-image-server.py /models/all)가 모아 주므로 이 키를 보지 않는다.
+//   올리고 내리는 방법뿐 — basalt = 그 상자의 Basalt Qwen4(<units>-basalt) · nano = 미스트랄 5 나노 서비스(hosts.<호스트>.nano 가 있는 상자).
+//   gpu1 칸은 그 상자의 그림 서버(hosts/image/qwen-image-server.py /models/all)가 Qwen4 · 검사 · 그림 · 영상을 모아 준다 ⇒ gpu1 의
+//   이 키는 그 뒤에 붙는 줄(나노)만 — basalt 는 두지 않는다.
+// [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — 나노는 gpu2 하나가 아니라 nano 폴더가 있는 상자마다.
 export const MODEL_KINDS = ['basalt', 'nano'] as const;
 export type ModelKind = (typeof MODEL_KINDS)[number];
 export type HostModel = {
@@ -99,7 +101,8 @@ export function machine(): Machine {
 			if (ids.has(m.id)) throw new Error(`머신 설정 ${f}: ${at}.id «${m.id}» 가 겹친다`);
 			ids.add(m.id);
 			if (!(MODEL_KINDS as readonly string[]).includes(m.kind)) throw new Error(`머신 설정 ${f}: ${at}.kind 는 ${MODEL_KINDS.join(' · ')} 중 하나`);
-			if (m.kind === 'nano' && h !== 'gpu2') throw new Error(`머신 설정 ${f}: ${at} — nano 는 gpu2 에만 둔다`);
+			if (m.kind === 'nano' && !hosts[h].nano) throw new Error(`머신 설정 ${f}: ${at} — nano 는 hosts.${h}.nano(나노 설치 폴더)가 있는 상자에만 둔다`);
+			if (m.kind === 'basalt' && h === 'gpu1') throw new Error(`머신 설정 ${f}: ${at} — gpu1 의 Qwen4 는 그림 서버가 모은다(basalt 를 두지 않는다)`);
 			if (typeof m.label !== 'string' || !m.label) throw new Error(`머신 설정 ${f}: ${at}.label 이 없다`);
 			if (m.use !== undefined && typeof m.use !== 'string') throw new Error(`머신 설정 ${f}: ${at}.use 는 글자여야 한다`);
 		}
@@ -118,11 +121,12 @@ export function machine(): Machine {
 
 export const hostCfg = (h: GpuHost): HostCfg => machine().hosts[h];
 
-/** 그 상자의 «AI 모델» 칸 목록 — machine.json hosts.<h>.models, 없으면 기본(Basalt 하나 + 나노 폴더가 있으면 나노). */
+/** 그 상자의 «AI 모델» 칸 목록 — machine.json hosts.<h>.models, 없으면 기본(gpu2 = Basalt · gpu1 = 없음(그림 서버 몫) + 나노 폴더가 있으면 나노).
+ *  gpu1 은 그림 서버 목록 뒤에 붙는 줄이다. */
 export function hostModels(h: GpuHost): HostModel[] {
 	const c = hostCfg(h);
 	if (c.models) return c.models;
-	const kinds: ModelKind[] = ['basalt', ...(h === 'gpu2' && c.nano ? (['nano'] as const) : [])];
+	const kinds: ModelKind[] = [...(h === 'gpu2' ? (['basalt'] as const) : []), ...(c.nano ? (['nano'] as const) : [])];
 	return kinds.map((kind) => ({ ...DEFAULT_MODELS[kind], kind }));
 }
 

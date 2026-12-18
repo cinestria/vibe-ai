@@ -6,7 +6,7 @@
 //   (스튜디오 LLM 배분기 `pickLlm` 과 같은 문턱). 예산을 못 읽으면 올리지 않는다.
 import { LOAD_NEED_GB, LlmUnavailable, NANO_NEED_GB, NANO_WEIGHTS_GB, forgetReachable, llmBaseOf, nanoControl, nanoStatus, svcFetch } from './llm-backend';
 import { hostBudget } from './host-budget';
-import { type HostModel, hostLabel, hostModels } from './machine';
+import { type GpuHost, type HostModel, hostLabel, hostModels } from './machine';
 
 type Row = { id: string; kind?: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number };
 
@@ -38,26 +38,17 @@ export async function gpu2Models() {
 			return r.json();
 		}),
 		schedGpu2(),
-		list.some((m) => m.kind === 'nano') ? nanoStatus() : Promise.resolve(null)
+		list.some((m) => m.kind === 'nano') ? nanoStatus('gpu2') : Promise.resolve(null)
 	]);
 	const state: Row['state'] = st.loading ? 'loading' : st.loaded ? 'loaded' : 'unloaded';
-	// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — gpu2 에는 미스트랄 5 나노(따로 띄우는 Basalt · hosts/gpu2-nano-install)도 있다.
+	// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — gpu2 에는 미스트랄 5 나노(따로 띄우는 Basalt · hosts/nano-install gpu2)도 있다.
 	//   규약 밖 몫(unmanagedGb)은 GPU 를 쥔 잡 아닌 프로세스 합이라 둘이 같이 올라가 있으면 나노 몫을 빼고 Qwen 에 붙인다.
 	//   목록(무엇을 어떤 이름으로 보이나)은 machine.json hosts.gpu2.models — 여기엔 종류(kind)별 상태 읽기만 둔다.
-	const nanoOn = nano === 'loaded' || nano === 'loading';
-	const nanoGb = nanoOn ? NANO_WEIGHTS_GB : 0;
+	const nanoGb = nano === 'loaded' || nano === 'loading' ? NANO_WEIGHTS_GB : 0;
 	const ram = st.machine?.ram ?? {};
 	const row = (m: HostModel): Row =>
 		m.kind === 'nano'
-			? {
-					id: m.id,
-					kind: m.kind,
-					label: m.label,
-					use: m.use ?? `채팅 · 로컬 에이전트에서 모델로 고를 때만 — ${hostLabel('gpu2')} 전용 · 요청 오면 저절로 올라감(자리 ≥ ${NANO_NEED_GB}GB 일 때만) · 15분 쉬면 내려간다`,
-					state: nanoOn ? (nano as Row['state']) : 'unloaded',
-					gb: nanoGb,
-					need_gb: NANO_NEED_GB
-				}
+			? nanoRow(m, nano ?? 'down')
 			: {
 					id: m.id,
 					kind: m.kind,
@@ -76,15 +67,40 @@ export async function gpu2Models() {
 	};
 }
 
+/** 나노 한 줄 — 상태 st 는 nanoStatus(h). 꺼짐 · 무게 내림은 둘 다 «내려감». */
+function nanoRow(m: HostModel, st: Awaited<ReturnType<typeof nanoStatus>>): Row {
+	const on = st === 'loaded' || st === 'loading';
+	return {
+		id: m.id,
+		kind: m.kind,
+		label: m.label,
+		use: m.use ?? `채팅 · 로컬 에이전트에서 모델로 고를 때만 — 요청 오면 저절로 올라감(자리 ≥ ${NANO_NEED_GB}GB 일 때만) · 15분 쉬면 내려간다`,
+		state: on ? st : 'unloaded',
+		gb: on ? NANO_WEIGHTS_GB : 0,
+		need_gb: NANO_NEED_GB
+	};
+}
+
+/** [WHY 2026-12-19] 사용자 «스피키에도 나노 설치해줘» — gpu1 칸은 그림 서버가 모은 목록 뒤에 machine.json hosts.gpu1.models(나노)를 붙인다. */
+export async function gpu1ExtraModels(): Promise<Row[]> {
+	const list = hostModels('gpu1');
+	if (!list.length) return [];
+	const st = await nanoStatus('gpu1');
+	return list.map((m) => nanoRow(m, st));
+}
+
+/** 설정 목록(machine.json hosts.<h>.models)의 모델 하나를 올리기 · 내리기 — 그 id 가 없으면 null(gpu1 = 그림 서버 몫). */
+export async function configModelControl(h: GpuHost, action: 'load' | 'unload', id: string): Promise<unknown | null> {
+	const m = hostModels(h).find((x) => x.id === id);
+	if (!m || m.kind !== 'nano') return null;
+	return nanoControl(h, action);
+}
+
 /** gpu2 모델 올리기 · 내리기 — id 는 machine.json hosts.gpu2.models 의 것. 종류(kind)로 방법을 고른다. */
 export async function gpu2Control(action: 'load' | 'unload', id: string) {
 	const m = hostModels('gpu2').find((x) => x.id === id);
 	if (!m) throw new LlmUnavailable(`${hostLabel('gpu2')} 에 모델 «${id}» 가 없다(machine.json hosts.gpu2.models)`);
-	if (m.kind === 'nano') {
-		const j = await nanoControl(action);
-		forgetReachable('nano');
-		return j;
-	}
+	if (m.kind === 'nano') return nanoControl('gpu2', action);
 	if (action === 'load') await assertLlmRoom('gpu2');
 	const base = await llmBaseOf('llmGpu2');
 	const r = await svcFetch(`${base}/${action}`, {

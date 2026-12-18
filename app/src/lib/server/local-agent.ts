@@ -668,7 +668,7 @@ export function readOlder(id: string, before: number, limit: number): { from: nu
 
 // [WHY 2026-12-18] 출처 꼬리말 = 실제로 돈 모델 · 호스트(미스트랄 5 나노가 생겼다 — 예전엔 «qwen4 · gpu1» 고정이라 나노 실행 커밋의 출처가 틀렸다).
 export function generatedBy(model?: string, host?: string): string {
-	if (model === 'mistral-5-nano') return 'llm-local (mistral-5-nano · gpu2 Basalt)';
+	if (model === 'mistral-5-nano') return 'llm-local (mistral-5-nano · Basalt)';
 	return `llm-local (${model || 'qwen4-35b-a3b'} · ${host === 'mac' ? 'mac oMLX' : `${host || 'gpu1'} Basalt`})`;
 }
 
