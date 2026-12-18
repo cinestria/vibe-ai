@@ -20,7 +20,11 @@
 #   수학 high 33/36 ↔ 34/36 · 코딩 10/12 ↔ 10/12 · 도구 호출 5/5 ↔ 5/5. 우리 인자 중 0.8 에서 없어진 것 없음 · 팩 형식 v2 그대로.
 #   한국어 답의 중국어 섞임은 두 판 다 남는다(생각 high · 6/32 ↔ 10/32 · 못 가름). 0.8 은 requirements.txt 가 없다 → 두 설치기의 venv 줄.
 #   받은 묶음은 서명된 release.json 의 SHA-256 으로 확인. 되돌림 = 이 줄을 0.7.3 으로 + 두 설치기.
-BASALT_VERSION_DIR='basalt/basalt-v0.8.0-linux-arm64'
+# [WHY 2026-12-19] 0.8.0 → 0.9.0(사용자 «Basalt 0.9 … 확인해봐» → «옮겨 줘»). 0.9 는 미스트랄 5 나노를 공식 지원해 나노도 같은 묶음으로 돈다
+#   (hosts/nano/nano-args.sh). Qwen4 쪽 변경 = 도구 호출 뒤 대화 이어 가기 4/8 → 8/8 · 32,768 칸 넘는 긴 입력 정확도 수정 · 긴 읽기 중 짧은
+#   요청 먼저 · 리눅스 45% RAM 상한 없앰(릴리스 노트). serve 인자는 0.8 에 있던 것이 하나도 안 빠졌다(--pool-spread · --reasoning-wrap-up 만 새로) ·
+#   팩 형식 v2 그대로 · 드라이버 580 이상(두 호스트 580.x). 받은 묶음은 release.json 의 SHA-256 으로 확인. 되돌림 = 이 줄을 0.8.0 으로 + 두 설치기.
+BASALT_VERSION_DIR='basalt/basalt-v0.9.0-linux-arm64'
 BASALT_PACK='basalt-models/Qwen4-35B-A3B-NVFP4.basalt'
 # [WHY 2026-12-10] 사용자 «1M 안 쓸 이유가 없다» — KV 는 공용 풀(elastic)이라 세션이 실제로 쓴 만큼만 잡는다(실측 128K 때 `kv 0.1/6.1GiB elastic
 #   slots=4 ceiling=524288`). 1M = 상한만 올라간다: 짧은 작업은 메모리 그대로, 네 슬롯이 다 차는 최악은 ~50GiB(128K 실측 비례 · 잡 대기열이

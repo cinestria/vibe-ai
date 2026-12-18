@@ -14,7 +14,7 @@
 | 항목 | 지금 어떻게 도나 |
 | :--- | :--- |
 | 서비스 켜기·내리기 | Basalt · 그림 · SearXNG = gpu1 systemd 사용자 유닛 3개(`<유닛>-basalt|image|searxng` · `hosts/gpu1-services-install`) · gpu2 Basalt = `hosts/gpu2-llm-install` — 유닛 이름 = `machine.json` 의 `units` — Restart=always. **ollama(검사 모델)는 평소 내려 둔다** — `bin/qwen-local` 이 띄우고, KEEP_ALIVE 5분 뒤 모델은 스스로 내려간다 |
-| 판 | Basalt **0.8.0** linux-arm64(`~/basalt/basalt-v0.8.0-linux-arm64`) — 받은 묶음은 서명된 `release.json` 의 SHA-256 으로 확인한다. 파이썬 환경(`.venv`)은 설치기가 호스트마다 만든다 — 0.8 은 `requirements.txt` 가 없어 `pyproject.toml` 의 고정 의존성을 pip 로 깐다(호스트에 uv 없음). 점검 = `bin/basalt doctor --models-dir ~/basalt-models`. 되돌림 = `basalt-args.sh` 의 판 줄 + 두 설치기 |
+| 판 | Basalt **0.9.0** linux-arm64(`~/basalt/basalt-v0.9.0-linux-arm64` · Qwen4 와 나노가 같은 묶음) — 묶음은 gpu1 에 받고(gpu2 는 설치기가 gpu1 에서 rsync) `release.json` 의 SHA-256 으로 확인한다. 파이썬 환경(`.venv`)은 설치기가 호스트마다 만든다 — 0.8 은 `requirements.txt` 가 없어 `pyproject.toml` 의 고정 의존성을 pip 로 깐다(호스트에 uv 없음). 점검 = `bin/basalt doctor --models-dir ~/basalt-models`. 되돌림 = `basalt-args.sh` 의 판 줄 + 두 설치기 |
 | 손으로 올리기 | 설치기 · 직접 보낸 요청(`curl :8091`)은 **예산을 보지 않는다** — 꺼진 호스트에 직접 요청하기 전 MemAvailable ≥ 50GB 를 본다. 모자라면 엔진이 OOM 으로 죽는다(`oom_score_adj 1000` 이라 배치 잡보다 먼저 — 0.8.0 교체 때 gpu2 실측, 백테 둘 RSS ~94GB 중) |
 | 문맥 | `--max-context 1048576`(1M) — **상한만 올라간다**: 짧은 작업은 메모리 그대로 |
 | KV | `--kv int8` **공용 풀(elastic)** — 세션이 실제로 쓴 만큼만 잡는다(실측 `kv 0.1/6.1GiB elastic slots=4 ceiling=524288`). 네 슬롯이 다 차는 최악은 ~50GiB — 잡 대기열이 규약 밖 실측으로 예산에서 뺀다 |
@@ -97,14 +97,13 @@ CLI `bin/qwen-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/
 
 | 항목 | 지금 어떻게 도나 |
 | :--- | :--- |
-| 무엇 | Mistral 의 vLLM 포크(`Mistral5-NemoChonk-Preview` 고정 커밋) + GB10 패치 + 무게 `mistralai/NemoChonk-Nano-95B-A7B-Preview`(고정 판 · 63GB). 판 · 인자 정본 = `hosts/nano/nano-args.sh` · 설치 = `hosts/gpu2-nano-install`(멱등 · 설치 폴더 = `machine.json` `hosts.gpu2.nano` — 이 키가 없으면 앱 · 실행기에 나노가 없다) |
-| GB10 에서 뜨게 한 것 | ① 패치(`hosts/nano/vllm-gb10.patch`): MXFP4 전문가 → Humming 경로(실행 중 sm_121a 로 컴파일) · 희소 MQA → Triton ② `_C` · `_moe_C` 를 gpu2 의 nvcc 13.0 으로 다시 빌드(미리 빌드본의 PTX 를 드라이버 CUDA 13.0 이 못 읽는다) ③ 선형층 `linear_backend=humming` · 비전 인코더 `--mm-encoder-attn-backend TORCH_SDPA`(FA2 를 비켜 간다) ④ Triton 런처용 Python 헤더 = 우분투 `python3.12-dev` 패키지를 설치 폴더에 풀어 씀(sudo 없음) |
+| 무엇 | Basalt 0.9.0(Qwen4 와 같은 묶음) + 팩 `Mistral-5-Nano-Preview-MXFP4.basalt`(MXFP4 전문가 + MXFP8 투영 · 55.15GiB) — 팩은 무게 `mistralai/NemoChonk-Nano-95B-A7B-Preview`(고정 판 · 63GB)를 묶음과 같은 커밋의 Basalt 소스 변환기(`tools/convert/convert.py` · 배포 묶음엔 없다)로 바꾼 것(약 2분). 판 · 인자 정본 = `hosts/nano/nano-args.sh` · 설치 = `hosts/gpu2-nano-install`(멱등 · `hosts/gpu2-llm-install` 다음 · 설치 폴더 = `machine.json` `hosts.gpu2.nano` — 이 키가 없으면 앱 · 실행기에 나노가 없다). 묶음 판을 올리면 `NANO_BASALT_COMMIT` 도 같이 — 다르면 설치기가 멈춘다 |
 | 자리 | 127.0.0.1:8095 — 관문 경로 `/nano`(gpu2 의 `<유닛 접두>-nano-fwd` 가 직결선 :18097 에서만 넘긴다 · `hosts/gate-install`). 관문이 없거나 관문 `/health` 의 `hosts` 에 `nano` 가 없으면(설치 뒤 `hosts/gate-install` 을 아직 안 돌림) 앱 · 실행기 모두 맥 ssh 터널 18097 로 간다 |
-| 켜기 · 내리기 | 유닛 `<유닛>-nano` 는 켜 두지 않는다 — 나노를 고른 첫 요청이 띄운다(앱 `llm-backend` · `bin/qwen-local`). 뜨는 데 약 2분(무게 58GiB 적재 · 컴파일) · 기다림 상한 10분. 유휴 타이머 `<유닛>-nano-idle`(1분마다 · `hosts/nano/nano-idle.sh`)가 15분 동안 요청이 없으면 내린다(vLLM `/metrics` 의 도는 · 기다리는 · 끝난 요청 수) |
-| 메모리 | `--gpu-memory-utilization 0.62` — 무게 58.4GiB + KV 13.7GiB + 그래프 · 활성화 ≈ 75GiB. 띄우기 전에 그 호스트의 **모델 자리 ≥ 80GB** 를 본다(Basalt 의 50GB 관문과 같은 장부) — 모자라면 띄우지 않고 사유를 보인다. 같은 호스트의 Basalt 가 올라가 있으면 둘이 같이 쓰므로 자리가 모자라기 쉽다 |
-| 문맥 · 동시성 | `--max-model-len 131072`(128K) · `--max-num-seqs 4` · MTP 추측 3토큰 |
-| 실측 | 생성 초당 약 30토큰(CUDA 그래프 · 생각 포함 3000토큰 102초) · 짧은 질문 6초 · `/v1/messages` 도구 호출 · 스트리밍 · 생각 블록 정상 · Chat 웹 검색 → 페이지 읽기 → 답 33초 · 그림 입력(비전 인코더) 정상 · Claude Code 읽기 과제 27초. Chat 의 토큰 · 속도 표시 = 끝 조각 `usage`(`stream_options.include_usage`) |
-| 생각 | 끌 수 없다(low · high · max) — 화면의 «끔» · low → low, medium · high → high. 샘플링 = 권장값(temperature 1 · top_p 1 · min_p 0.005 · `llm-chat-run` `modelParams`) |
+| 켜기 · 내리기 | 유닛 `<유닛>-nano` 는 켜 두지 않는다 — 나노를 고른 첫 요청이 띄운다(앱 `llm-backend` · `bin/qwen-local`). 뜨는 데 약 14초(무게 52GiB 4.7초) · 기다림 상한 2분. 15분 동안 요청이 없으면 Basalt 가 무게를 내리고(`--idle-unload 900`), 유휴 타이머 `<유닛>-nano-idle`(1분마다 · `hosts/nano/nano-idle.sh`)가 내려간(`/v1/models` status `unloaded`) 유닛을 끈다 |
+| 메모리 | 무게 52GiB(카드 50.5 · 램 1.5 · 전문가 전부 카드) + KV 공용 풀(대화가 쓴 만큼). 띄우기 전에 그 호스트의 **모델 자리 ≥ 80GB** 를 본다(Basalt 의 50GB 관문과 같은 장부) — 모자라면 띄우지 않고 사유를 보인다. 같은 호스트의 Qwen4 가 올라가 있으면 둘이 같이 쓰므로 자리가 모자라기 쉽다 |
+| 문맥 · 동시성 | `--max-context 131072`(128K) · `--max-running 4`(묶어 돈다) · MTP 추측 4토큰(기본) · `--fit-max-tokens` · `--vision dynamic` · 모델 이름 `--alias mistral-5-nano` |
+| 실측 | 한 요청 46~55 t/s(첫 토큰 0.2초 · 추측 수락 53~62%) · 동시 4 합계 87 t/s · `/v1/messages` 도구 호출 · 생각 블록 정상 · Claude Code 작은 과제 6턴 35초. 생각 단계 low · high · max(`none` → low · `medium` → high · `xhigh` → max). 2026-12-19 까지는 vLLM 포크 + GB10 패치였다(TRIED) |
+| 생각 | 끌 수 없다(low · high · max) — 화면의 «끔» · low · medium → low, high → high(Chat `NANO_EFFORT` · Code `--effort` 같은 표 · 기본 low). 샘플링 = 권장값(temperature 1 · top_p 1 · min_p 0.005 · `llm-chat-run` `modelParams`) |
 
 ## 맥 예비 호스트
 

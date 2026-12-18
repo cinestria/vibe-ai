@@ -122,9 +122,10 @@ const SERVICES = {
 		unit: 'image',
 		gate: 'image'
 	},
-	// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택해서 추론» — gpu2 의 vLLM(Mistral 포크 · GB10 용 패치 ·
-	//   `hosts/gpu2-nano-install`). Basalt 와 달리 지연 적재가 없다 ⇒ 유닛을 필요할 때 띄우고(무게 58GiB 적재 + 컴파일 몇 분)
-	//   유휴 타이머(<units>-nano-idle)가 내린다. 띄우기 전에 그 호스트의 모델 자리(needGb)를 본다 — 모른 채 올리면 잡이 OOM 으로 죽는다.
+	// [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택해서 추론» — gpu2 의 나노 서비스(`hosts/gpu2-nano-install`).
+	//   무게가 커서(52GiB) 유닛을 필요할 때 띄우고 유휴 타이머(<units>-nano-idle)가 내린다. 띄우기 전에 그 호스트의 모델 자리(needGb)를
+	//   본다 — 모른 채 올리면 잡이 OOM 으로 죽는다.
+	// [WHY 2026-12-19] 사용자 «Basalt 0.9 … 옮겨 줘» — vLLM 포크에서 Basalt 0.9.0 으로. 뜨는 데 약 14초(vLLM 약 2분) ⇒ 기다림 2분.
 	nano: {
 		label: '미스트랄 5 나노',
 		host: 'gpu2',
@@ -135,7 +136,7 @@ const SERVICES = {
 		unit: 'nano',
 		gate: 'nano',
 		installer: 'gpu2-nano-install',
-		startWaitMs: 600_000,
+		startWaitMs: 120_000,
 		needGb: 80
 	},
 	searx: {
@@ -501,7 +502,7 @@ export function pickLlm(
 // [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 모델이 곧 서비스다: 나노를 고르면 호스트 배분(Basalt 풀)을
 //   타지 않고 gpu2 의 나노 서비스로 간다. 머신 설정 hosts.gpu2.nano(설치 폴더)가 없으면 이 모델은 없다.
 export const NANO_MODEL = 'mistral-5-nano'
-/** 나노 서비스의 문맥 한도 — hosts/gpu2-nano-install 의 --max-model-len 과 같은 값 */
+/** 나노 서비스의 문맥 한도 — hosts/nano/nano-args.sh 의 NANO_MAX_LEN 과 같은 값 */
 export const NANO_CTX = 131072
 export const isNanoModel = (m: unknown): boolean => m === NANO_MODEL
 export function nanoEnabled(): boolean {

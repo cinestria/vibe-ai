@@ -1,4 +1,4 @@
-// [WHY 2026-12-18] 미스트랄 5 나노(gpu2 vLLM) — 호스트 판정 · 생각 단계 · 샘플링 · 제목 인자. 서버도 화면(llm-hosts hostAllowed)과 같은 규칙으로 거절한다.
+// [WHY 2026-12-18] 미스트랄 5 나노(gpu2 Basalt) — 호스트 판정 · 생각 단계 · 샘플링 · 제목 인자. 서버도 화면(llm-hosts hostAllowed)과 같은 규칙으로 거절한다.
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('$app/env', () => ({ dev: true }));
 vi.mock('$app/env/private', () => ({}));

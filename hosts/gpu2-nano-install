@@ -1,112 +1,84 @@
 #!/usr/bin/env bash
-# gpu2-nano-install — gpu2 에 미스트랄 5 나노(vLLM · Mistral 포크 + GB10 패치)를 systemd 사용자 서비스 <units>-nano(127.0.0.1:8095)로
-#   설치·갱신한다(멱등). 유닛은 켜 두지 않는다 — 앱(llm-backend serviceBase)과 bin/qwen-local 이 필요할 때 띄우고, 유휴 타이머
-#   <units>-nano-idle(1분마다 · hosts/nano/nano-idle.sh)가 NANO_IDLE_S 초 동안 요청이 없으면 내린다.
-#   설치 폴더 = ~/.config/vibe-ai/machine.json hosts.gpu2.nano · 판 · 인자 정본 = hosts/nano/nano-args.sh · 패치 = hosts/nano/vllm-gb10.patch.
+# gpu2-nano-install — gpu2 에 미스트랄 5 나노(Basalt)를 systemd 사용자 서비스 <units>-nano(127.0.0.1:8095)로 설치·갱신한다(멱등).
+#   유닛은 켜 두지 않는다 — 앱(llm-backend serviceBase)과 bin/llm-local 이 자리를 본 뒤 필요할 때 띄우고, Basalt 가 NANO_IDLE_S 초 놀면
+#   무게를 내리며(--idle-unload), 유휴 타이머 <units>-nano-idle(1분마다 · hosts/nano/nano-idle.sh)가 내려간 유닛을 끈다.
+#   설치 폴더 = ~/.config/vibe-ai/machine.json hosts.gpu2.nano · 팩 · 인자 정본 = hosts/nano/nano-args.sh ·
+#   Basalt 묶음 = hosts/lib/basalt-args.sh 의 BASALT_VERSION_DIR(Qwen4 와 같은 것 — hosts/gpu2-llm-install 이 먼저 깔아 둔다).
 #   관문 경로 /nano 와 직결선 넘김(<unit_prefix>-nano-fwd)은 hosts/gate-install 이 만든다 — 이 설치기 뒤에 한 번 돌린다.
-# [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» → «GB10 용 커널 포팅». 단계(이미 된 것은 건너뛴다):
-#   ① 포크를 고정 커밋으로 받아 GB10 패치를 붙인다 ② Python 헤더(Triton 런처 · CMake 가 찾는다)를 sudo 없이 — 우분투 python3.12-dev
-#   패키지를 내려받아 폴더에 푼다 ③ venv: torch(cu130) · 빌드 의존성 · 포크(미리 빌드된 바이너리) · runai 로더 ④ _C · _moe_C 만 gpu2 의
-#   nvcc 13.0 · 12.1 로 다시 빌드해 덮는다(미리 빌드본의 PTX 를 드라이버 CUDA 13.0 이 못 읽는다 · 둘만 약 25분 · 전체는 몇 시간)
-#   ⑤ 무게(고정 판 · 63GB) ⑥ serve.sh · 유닛 · 유휴 타이머.
-#   🔑 메모리: 떠 있으면 무게 58GiB + KV · 활성화(--gpu-memory-utilization) — 앱은 그 호스트의 모델 자리가 80GB 이상일 때만 띄운다.
-# 사용: hosts/gpu2-nano-install   (처음엔 빌드 · 무게 받기로 한 시간 가까이)
+# [WHY 2026-12-19] 사용자 «Basalt 0.9 … 확인해봐» → «옮겨 줘». vLLM 포크 + GB10 패치(빌드 약 25분 · 헤더 · torch)를 Basalt 0.9.0 으로
+#   바꿨다(근거 = hosts/nano/nano-args.sh). 단계(이미 된 것은 건너뛴다): ① 묶음 확인 ② 묶음과 같은 커밋의 Basalt 소스(변환기)
+#   ③ 무게(고정 판 · 63GB) ④ 팩 변환(약 2분) ⑤ serve.sh · 유닛 · 유휴 타이머.
+#   🔑 메모리: 떠 있으면 무게 52GiB + KV — 앱은 그 호스트의 모델 자리가 넉넉할 때만 띄운다(llm-backend SERVICES.nano.needGb).
+# 사용: hosts/gpu2-nano-install   (처음엔 무게 받기로 10분 남짓)
 set -euo pipefail
 [ $# -eq 0 ] || { echo "❌ 인자를 받지 않는다" >&2; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/hosts/lib/basalt-args.sh"
 eval "$(python3 -I "$ROOT/bin/lib/machine.py" shell)"  # ~/.config/vibe-ai/machine.json — ssh 별칭·유닛 이름·나노 폴더(M_*)
 : "${M_gpu2_NANO:?~/.config/vibe-ai/machine.json 에 hosts.gpu2.nano(나노 설치 폴더 · 예 ~/mistral5)가 없다}"
 REL="${M_gpu2_NANO#\~/}"   # scp 는 홈 기준 상대 경로로
 [ "$REL" != "$M_gpu2_NANO" ] || [[ "$M_gpu2_NANO" = /* ]] || { echo "❌ hosts.gpu2.nano 는 ~/… 또는 절대 경로" >&2; exit 2; }
 
 ssh "$M_gpu2_SSH" "mkdir -p '$REL'"
-scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/vllm-gb10.patch" "$ROOT/hosts/nano/nano-idle.sh" "$M_gpu2_SSH:$REL/"
+scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/nano-idle.sh" "$M_gpu2_SSH:$REL/"
 
-ssh "$M_gpu2_SSH" "D='$REL' UNITS='$M_gpu2_UNITS' bash -s" <<'REMOTE'
+ssh "$M_gpu2_SSH" "D='$REL' UNITS='$M_gpu2_UNITS' BASALT_VERSION_DIR='$BASALT_VERSION_DIR' bash -s" <<'REMOTE'
 set -euo pipefail
 cd ~; D="$(cd "$D" && pwd)"
 . "$D/nano-args.sh"
 [ "$(loginctl show-user "$USER" -p Linger --value)" = yes ] || { echo "❌ Linger=no — 로그아웃 때 서비스가 내려간다(sudo loginctl enable-linger $USER)" >&2; exit 1; }
-python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || { echo "❌ 시스템 python3 가 3.12 가 아니다 — 헤더 패키지 이름(python3.12-dev)을 맞춰라" >&2; exit 1; }
-export PATH=/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda
-nvcc --version | grep -q 'release 13\.' || { echo "❌ /usr/local/cuda 의 nvcc 가 13.x 가 아니다" >&2; exit 1; }
 
-echo "── ① 포크 $NANO_FORK_COMMIT + GB10 패치"
-F="$D/fork"
-if [ ! -d "$F/.git" ]; then git init -q "$F" && git -C "$F" remote add origin "$NANO_FORK_REPO"; fi
-if [ "$(git -C "$F" rev-parse HEAD 2>/dev/null)" != "$NANO_FORK_COMMIT" ]; then
-	git -C "$F" fetch -q --depth 1 origin "$NANO_FORK_COMMIT"
-	git -C "$F" checkout -q "$NANO_FORK_COMMIT"
-fi
-if git -C "$F" apply --reverse --check "$D/vllm-gb10.patch" 2>/dev/null; then echo "   패치 이미 붙음"
-else git -C "$F" apply "$D/vllm-gb10.patch" || { echo "❌ GB10 패치가 이 포크 커밋에 안 붙는다 — hosts/nano/vllm-gb10.patch 를 고쳐라" >&2; exit 1; }; fi
+echo "── ① Basalt 묶음 $BASALT_VERSION_DIR"
+BD="$HOME/$BASALT_VERSION_DIR"
+[ -x "$BD/bin/basalt" ] && [ -x "$BD/.venv/bin/python" ] || { echo "❌ $BD(또는 그 .venv)가 없다 — hosts/gpu2-llm-install 을 먼저" >&2; exit 1; }
+VER="$("$BD/bin/basalt" --version)"
 
-echo "── ② Python 헤더(sudo 없이)"
-PD="$D/pydev/root/usr"
-if [ ! -f "$PD/include/python3.12/Python.h" ]; then
-	(mkdir -p "$D/pydev" && cd "$D/pydev" && apt-get download -q libpython3.12-dev python3.12-dev && for f in ./*.deb; do dpkg-deb -x "$f" root; done)
-fi
-ln -sf /usr/lib/aarch64-linux-gnu/libpython3.12.so.1 "$PD/lib/aarch64-linux-gnu/libpython3.12.so.1"
-export CPATH="$PD/include/python3.12:$PD/include"
-
-echo "── ③ venv · torch $NANO_TORCH · 포크(미리 빌드)"
-V="$D/vvenv"
-[ -x "$V/bin/python" ] || python3 -m venv "$V"
-"$V/bin/python" -c "import torch, sys; sys.exit(not torch.__version__.startswith('$NANO_TORCH'))" 2>/dev/null \
-	|| "$V/bin/pip" install -q -U pip "torch==$NANO_TORCH" numpy
-"$V/bin/pip" install -q -r "$F/requirements/build/cuda.txt"
-if ! "$V/bin/python" -c 'import vllm, runai_model_streamer' 2>/dev/null; then
-	(cd "$F" && VLLM_USE_PRECOMPILED=1 VLLM_PRECOMPILED_WHEEL_COMMIT="$NANO_PRECOMPILED_COMMIT" "$V/bin/pip" install -q -e . --no-build-isolation)
-	"$V/bin/pip" install -q 'runai-model-streamer>=0.17.1'
+echo "── ② Basalt 소스(변환기) $VER = ${NANO_BASALT_COMMIT:0:9}"
+S="$D/basalt-src"
+if [ ! -d "$S/.git" ]; then git init -q "$S" && git -C "$S" remote add origin "$NANO_BASALT_REPO"; fi
+if [ "$(git -C "$S" rev-parse HEAD 2>/dev/null)" != "$NANO_BASALT_COMMIT" ]; then
+	git -C "$S" fetch -q --depth 1 origin tag "$VER"
+	[ "$(git -C "$S" rev-parse "$VER^{commit}")" = "$NANO_BASALT_COMMIT" ] \
+		|| { echo "❌ 묶음 $VER 의 커밋이 NANO_BASALT_COMMIT 와 다르다 — hosts/nano/nano-args.sh 를 묶음 판에 맞춰라" >&2; exit 1; }
+	git -C "$S" checkout -q "$NANO_BASALT_COMMIT"
 fi
 
-echo "── ④ _C · _moe_C 를 GB10(12.1)로 다시 빌드"
-B="$D/build-c"; STAMP="$B/.gb10-$NANO_FORK_COMMIT"
-if [ ! -f "$STAMP" ]; then
-	TORCH_CUDA_ARCH_LIST=12.1 cmake -S "$F" -B "$B" -G 'Unix Makefiles' -DCMAKE_BUILD_TYPE=Release -DVLLM_TARGET_DEVICE=cuda \
-		-DVLLM_PYTHON_EXECUTABLE="$V/bin/python3" -DVLLM_PYTHON_PATH="$("$V/bin/python" -c 'import sys; print(":".join(sys.path))')" \
-		-DFETCHCONTENT_BASE_DIR="$F/.deps" -DNVCC_THREADS=2 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
-		-DPython_EXECUTABLE="$V/bin/python3" -DPython_INCLUDE_DIR="$PD/include/python3.12" -DPython_LIBRARY="$PD/lib/aarch64-linux-gnu/libpython3.12.so" >"$D/build-c-cmake.log" 2>&1 \
-		|| { echo "❌ cmake 구성 실패 — $D/build-c-cmake.log" >&2; exit 1; }
-	nice -n 10 cmake --build "$B" --target _C_stable_libtorch _moe_C_stable_libtorch -j 14 >"$D/build-c-make.log" 2>&1 \
-		|| { echo "❌ 빌드 실패 — $D/build-c-make.log" >&2; exit 1; }
-	for so in _C_stable_libtorch.abi3.so _moe_C_stable_libtorch.abi3.so; do
-		cp -f "$(find "$B" -maxdepth 2 -name "$so" | head -1)" "$F/vllm/$so"
-	done
-	touch "$STAMP"
-fi
-# 미리 빌드본은 sm_120 바이너리가 없다 — 있으면 gpu2 에서 다시 빌드한 것(남은 PTX 는 nvcc 13.0 이 만든 것이라 드라이버가 읽는다)
-for so in _C_stable_libtorch.abi3.so _moe_C_stable_libtorch.abi3.so; do
-	# 출력을 먼저 받는다 — `| grep -q` 는 pipefail 에서 cuobjdump 가 SIGPIPE 로 «실패»가 된다(실측)
-	elfs="$(cuobjdump --list-elf "$F/vllm/$so" 2>/dev/null || true)"
-	[[ "$elfs" == *sm_120* ]] || { echo "❌ $so 가 GB10 빌드가 아니다 — ④ 를 다시($STAMP 지우기)" >&2; exit 1; }
-done
-
-echo "── ⑤ 무게 $NANO_HF_REPO@${NANO_HF_REV:0:8}"
-"$V/bin/hf" download "$NANO_HF_REPO" --revision "$NANO_HF_REV" --local-dir "$D/nano" >"$D/download.log" 2>&1 \
+echo "── ③ 무게 $NANO_HF_REPO@${NANO_HF_REV:0:8}"
+H="$D/hf-venv"
+[ -x "$H/bin/hf" ] || { python3 -m venv "$H" && "$H/bin/pip" install -q huggingface_hub; }
+"$H/bin/hf" download "$NANO_HF_REPO" --revision "$NANO_HF_REV" --local-dir "$D/nano" >"$D/download.log" 2>&1 \
 	|| { echo "❌ 무게 받기 실패 — $D/download.log" >&2; exit 1; }
 
-echo "── ⑥ serve.sh · 유닛 $UNITS-nano · 유휴 타이머"
+echo "── ④ 팩 $NANO_PACK"
+P="$D/$NANO_PACK"; STAMP="$D/.pack-${NANO_BASALT_COMMIT:0:12}-${NANO_HF_REV:0:12}"
+if [ ! -f "$STAMP" ] || [ ! -f "$P" ]; then
+	rm -f "$P.part"
+	(cd "$S" && nice -n 15 "$BD/.venv/bin/python" tools/convert/convert.py --checkpoint "$D/nano" --out "$P.part" --workers 16) >"$D/convert.log" 2>&1 \
+		|| { echo "❌ 변환 실패 — $D/convert.log" >&2; exit 1; }
+	mv -f "$P.part" "$P"
+	rm -f "$D"/.pack-*; touch "$STAMP"
+fi
+
+echo "── ⑤ serve.sh · 유닛 $UNITS-nano · 유휴 타이머"
 chmod +x "$D/nano-idle.sh"
 cat >"$D/serve.sh" <<EOF
 #!/usr/bin/env bash
 # 정본 = vibe-ai hosts/gpu2-nano-install — 고치지 말고 설치기를 다시 돌린다.
-cd "$D"
-export PATH=/usr/local/cuda/bin:\$PATH CUDA_HOME=/usr/local/cuda CPATH="$PD/include/python3.12:$PD/include"
 . "$D/nano-args.sh"
-exec "$V/bin/vllm" serve "$D/nano" "\${NANO_ARGS[@]}"
+cd "$BD"
+exec bin/basalt serve "$P" "\${NANO_ARGS[@]}"
 EOF
 U=~/.config/systemd/user; mkdir -p "$U"
 cat >"$U/$UNITS-nano.service" <<EOF
 [Unit]
-Description=미스트랄 5 나노 vLLM 127.0.0.1:8095 (필요할 때 · 정본 = vibe-ai hosts/gpu2-nano-install)
+Description=미스트랄 5 나노 Basalt 127.0.0.1:8095 (필요할 때 · 정본 = vibe-ai hosts/gpu2-nano-install)
 
 [Service]
 ExecStart=/bin/bash $D/serve.sh
 Restart=on-failure
 RestartSec=30
 TimeoutStopSec=60
-# Basalt 와 같이 OOM 때 배치 잡보다 먼저 죽는다
+# Basalt Qwen4 와 같이 OOM 때 배치 잡보다 먼저 죽는다
 OOMScoreAdjust=1000
 EOF
 cat >"$U/$UNITS-nano-idle.service" <<EOF
@@ -132,5 +104,6 @@ systemctl --user daemon-reload
 systemctl --user enable -q --now "$UNITS-nano-idle.timer"
 # 떠 있으면 새 인자로 다시 — 꺼져 있으면 그대로(필요할 때 뜬다)
 systemctl --user try-restart "$UNITS-nano"
-echo "✔ $UNITS-nano 설치됨($(systemctl --user is-active "$UNITS-nano" || true)) — 첫 요청 때 뜬다(몇 분). 관문 경로는 hosts/gate-install"
+rm -f "$D/.idle-state"   # vLLM 때의 유휴 시계 — 이제 안 쓴다
+echo "✔ $UNITS-nano 설치됨($(systemctl --user is-active "$UNITS-nano" || true)) — 첫 요청 때 뜬다(수십 초). 관문 경로는 hosts/gate-install"
 REMOTE

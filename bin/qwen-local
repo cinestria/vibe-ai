@@ -61,14 +61,14 @@ RELAY_gpu1=18441; RELAY_gpu2=18442
 #   기본값은 예전 그대로(qwen4-35b-a3b)라 옛 호출자(터미널 · bin/qwen-local-task)의 행동은 안 바뀐다.
 MODEL="${QWEN_LOCAL_MODEL:-qwen4-35b-a3b}"
 [[ "$MODEL" =~ ^[A-Za-z0-9_.:/-]+$ ]] || { echo "❌ QWEN_LOCAL_MODEL 이 이상하다: $MODEL" >&2; exit 1; }
-# [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 의 다른 서버(vLLM · 유닛 <units>-nano · :8095 ·
-#   관문 경로 /nano · 설치 hosts/gpu2-nano-install)다. 모델이 나노면 호스트 대신 그 서비스로 간다. 지연 적재가 없어 꺼져 있으면
-#   기동(무게 적재 + 컴파일)에 몇 분 걸린다 — 스튜디오는 실행 전에 띄워 두고(llm-backend acquireLlm), 터미널에서는 여기서 기다린다.
+# [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 의 다른 서버(Basalt · 유닛 <units>-nano · :8095 ·
+#   관문 경로 /nano · 설치 hosts/gpu2-nano-install)다. 모델이 나노면 호스트 대신 그 서비스로 간다. 꺼져 있으면 기동에 시간이 든다
+#   (Basalt 0.9 약 14초 · 2026-12-19 vLLM 에서 옮김) — 스튜디오는 실행 전에 띄워 두고(llm-backend acquireLlm), 터미널에서는 여기서 기다린다.
 NANO=0; REMOTE_PORT=8091; START_WAIT=30
 if [ "$MODEL" = mistral-5-nano ]; then
   [ "$LLM_HOST" = gpu2 ] || { echo "❌ 미스트랄 5 나노는 gpu2 에서만 돈다 — QWEN_LOCAL_HOST=gpu2" >&2; exit 1; }
   [ -n "${M_gpu2_NANO:-}" ] || { echo "❌ 머신 설정에 hosts.gpu2.nano 가 없다 — hosts/gpu2-nano-install" >&2; exit 1; }
-  NANO=1; REMOTE_PORT=8095; START_WAIT=600
+  NANO=1; REMOTE_PORT=8095; START_WAIT=120
   LLM_UNIT="$M_gpu2_UNITS-nano"; LLM_INSTALL=hosts/gpu2-nano-install; LLM_ROUTE=nano; LLM_NAME="$LLM_NAME 나노"
   PORT="${QWEN_LOCAL_PORT:-18097}"
 fi
@@ -80,8 +80,8 @@ fi
 #   서버로 보내지 않는다: 2048 · 8192 → thinking {type: adaptive} + output_config.effort(기본 high) · 0 → thinking 없음 + effort high.
 #   Basalt · vLLM 둘 다 output_config.effort 를 reasoning_effort 로 쓰므로 «생각 수준»이 아무 효과 없이 늘 high 였다(끔을 골라도).
 #   → 단계를 `--effort` 로 넘긴다(환경변수 CLAUDE_EFFORT 는 안 먹는다 · 받는 값 low · medium · high · xhigh · max — 끔은 없어 low).
-#   Qwen4(Basalt)는 low · high · xhigh 만 알아 medium 을 high 로 바꾼다. 나노는 low · high · max 만 받고 medium 은 400 이라
-#   low 로 보낸다 — 실측 low 가 high 와 점수가 같거나 높고 2.5~3배 빠르다(docs/wiki/TRIED.md). MAX_THINKING_TOKENS 는 0(끔)일 때
+#   Qwen4(Basalt)는 low · high · xhigh 만 알아 medium 을 high 로 바꾼다. 나노는 low · high · max 만 안다(vLLM 은 medium 이 400 · Basalt 0.9 는
+#   high 로 바꾼다) — low 로 보낸다 — 실측 low 가 high 와 점수가 같거나 높고 2.5~3배 빠르다(docs/wiki/TRIED.md). MAX_THINKING_TOKENS 는 0(끔)일 때
 #   생각 블록 요청을 빼는 데만 쓰인다.
 case "${QWEN_LOCAL_THINK:-high}" in
 	false) THINK_TOKENS=0; EFFORT=low ;;
@@ -181,11 +181,11 @@ fi
 LLM_BASE="http://127.0.0.1:$PORT"; LLM_AUTH="local"
 [ -n "$GATE" ] && { LLM_BASE="$GATE/$LLM_ROUTE"; LLM_AUTH="$GATE_TOKEN"; }
 if [ "$LLM_HOST" = mac ]; then echo "✅ oMLX@mac qwen4-35b-a3b(MLX 3bit · 문맥 64K · 예비)"
-elif [ "$NANO" = 1 ]; then echo "✅ vLLM@$LLM_NAME mistral-5-nano(MXFP4 전문가 · Humming · GB10 패치)"; else
+elif [ "$NANO" = 1 ]; then echo "✅ Basalt@$LLM_NAME mistral-5-nano(MXFP4 전문가 · MXFP8 투영)"; else
 echo "✅ Basalt@$LLM_NAME $(curl -s -m 3 -H "authorization: Bearer $LLM_AUTH" "$LLM_BASE/health" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("model"),"· 적재됨" if d.get("loaded") else "· 첫 요청 때 적재(~25초)")')"; fi
 # [WHY 2026-12-10] 문맥 창 = 호스트별(Basalt 1M · 맥 64K) — Claude Code 가 그 창에 맞춰 압축해야 서버가 요청을 거절하지 않는다.
 CTX_WIN=1048576; [ "$LLM_HOST" = mac ] && CTX_WIN=65536
-[ "$NANO" = 1 ] && CTX_WIN=131072   # = hosts/gpu2-nano-install 의 --max-model-len · llm-backend NANO_CTX
+[ "$NANO" = 1 ] && CTX_WIN=131072   # = hosts/nano/nano-args.sh 의 NANO_MAX_LEN · llm-backend NANO_CTX
 # [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M» — 자동 압축 기준(QWEN_LOCAL_COMPACT · 스튜디오 Code 헤더)은
 #   모델 한도(CTX_WIN)와 따로 둔다: 한도는 그대로, «언제 대화를 요약하나»만 낮춘다. 한도를 넘는 값·이상한 값은 한도로.
 COMPACT_WIN="$CTX_WIN"

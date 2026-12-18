@@ -11,7 +11,7 @@
 #   토큰은 맥에서 만들어(없을 때) 양쪽에 둔다: 맥 ~/.config/vibe-ai/gate-token · gpu1 ~/.config/vibe-gate/token (둘 다 600).
 #   KillMode=process — 관문이 필요할 때 띄운 ollama 는 관문을 다시 띄워도 살아남는다.
 # [WHY 2026-12-18] 사용자 «Code 와 챗에서 미스트랄5 나노 선택» — machine.json 에 hosts.gpu2.nano 가 있으면 관문 경로 /nano 를 더한다
-#   (gpu2 나노 vLLM 127.0.0.1:8095 ← gpu2 의 <unit_prefix>-nano-fwd 가 직결선 <gpu2 link>:18097 에서만 넘긴다 · 설치 hosts/gpu2-nano-install).
+#   (gpu2 나노 Basalt 127.0.0.1:8095 ← gpu2 의 <unit_prefix>-nano-fwd 가 직결선 <gpu2 link>:18097 에서만 넘긴다 · 설치 hosts/gpu2-nano-install).
 #   자동 배분(GATE_AUTO)에는 넣지 않는다 — 나노는 다른 모델이라 «아무 호스트»로 섞이면 안 된다. 검사(Granite 미리 판정)는 경로와 상관없이 같다.
 # 사용: hosts/gate-install
 set -euo pipefail

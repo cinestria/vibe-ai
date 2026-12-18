@@ -32,7 +32,7 @@ export type HostCfg = {
 	units: string;
 	/** gpu1 ↔ gpu2 직결선에서 이 상자의 주소 */
 	link?: string;
-	/** 미스트랄 5 나노(vLLM)가 깔린 폴더 — 있으면 이 상자에 나노 서비스(<units>-nano)가 있다(gpu2 만 · hosts/gpu2-nano-install) */
+	/** 미스트랄 5 나노(Basalt 팩 · 무게)가 깔린 폴더 — 있으면 이 상자에 나노 서비스(<units>-nano)가 있다(gpu2 만 · hosts/gpu2-nano-install) */
 	nano?: string;
 };
 export type Machine = {

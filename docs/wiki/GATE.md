@@ -25,7 +25,7 @@
 | `/<gpu1 경로>/…` | gpu1 Basalt 127.0.0.1:8091 | 경로 이름 = `machine.json` 의 `gate_route`(견본 `gpu1`) |
 | `/<gpu2 경로>/…` | gpu2 Basalt `<직결선 주소>`:18091 | gpu2 의 `<유닛 접두>-gate-fwd`(socat)가 직결선에서만 받아 Basalt 로 넘긴다 |
 | `/auto/…` | `GATE_AUTO`(두 경로) 중 떠 있고 처리 중인 요청이 가장 적은 곳 | 맥의 예산 장부는 보지 않는다 — 실행기는 장부로 고른 호스트를 이름으로 부른다 |
-| `/nano/…` | gpu2 미스트랄 5 나노 `<직결선 주소>`:18097 | `machine.json` 에 `hosts.gpu2.nano` 가 있을 때만 · gpu2 의 `<유닛 접두>-nano-fwd`(socat) → vLLM 127.0.0.1:8095. `GATE_AUTO` 에는 없다(다른 모델) |
+| `/nano/…` | gpu2 미스트랄 5 나노 `<직결선 주소>`:18097 | `machine.json` 에 `hosts.gpu2.nano` 가 있을 때만 · gpu2 의 `<유닛 접두>-nano-fwd`(socat) → 나노 Basalt 127.0.0.1:8095. `GATE_AUTO` 에는 없다(다른 모델) |
 | `/image/…` | 그림 서버 127.0.0.1:8093 | |
 | `/searx/…` | SearXNG 127.0.0.1:8888 | |
 | `PUT /v1/guard/policy` | — | 검사 정책 등록. 이름 = 바이트의 sha256 |

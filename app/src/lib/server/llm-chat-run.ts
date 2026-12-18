@@ -30,7 +30,7 @@ const EFFORT: Record<string, string> = { false: 'none', none: 'none', low: 'low'
 // [WHY 2026-12-19] 나노에 medium 은 없다(low · high · max) — 실측 low 가 high 와 점수가 같거나 높고 빨라 medium 은 low 로(bin/qwen-local 과 같은 표).
 export const NANO_EFFORT: Record<string, string> = { false: 'low', none: 'low', low: 'low', medium: 'low', high: 'high' };
 export function modelParams(model: string, think: string): Record<string, unknown> {
-	// stream_options — vLLM 은 Basalt 의 timings 가 없다: 끝 조각의 usage 로 토큰을 센다(속도 = 첫 조각~끝 조각 시간)
+	// stream_options — timings 가 없는 서버(예전 나노 vLLM)도 있다: 끝 조각의 usage 로 토큰을 센다(속도 = 첫 조각~끝 조각 시간)
 	if (isNanoModel(model)) return { reasoning_effort: NANO_EFFORT[think] ?? 'high', temperature: 1.0, top_p: 1.0, min_p: 0.005, stream_options: { include_usage: true } };
 	return { reasoning_effort: EFFORT[think] };
 }
@@ -239,7 +239,7 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 					lastAt = Date.now();
 					firstAt ||= lastAt;
 				}
-				// Basalt = reasoning_content · vLLM(나노) = reasoning
+				// Basalt = reasoning_content · vLLM = reasoning
 				const th = d.reasoning_content ?? d.reasoning;
 				if (th) emit({ t: 'think', v: th });
 				if (d.content) {
@@ -257,7 +257,7 @@ export async function runChat(p: Prepared, emit: (o: ChatEvent) => void, signal:
 					tokens += ev.timings.predicted_n ?? 0;
 					genMs += ev.timings.predicted_ms ?? 0;
 				} else if (ev.usage?.completion_tokens) {
-					// vLLM(나노) — 끝 조각의 usage · 시간은 첫 조각부터(프리필 제외에 가깝게)
+					// timings 없는 서버 — 끝 조각의 usage · 시간은 첫 조각부터(프리필 제외에 가깝게)
 					tokens += ev.usage.completion_tokens;
 					genMs += Math.max(0, lastAt - firstAt);
 				}

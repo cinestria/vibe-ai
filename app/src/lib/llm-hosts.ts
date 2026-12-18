@@ -22,7 +22,7 @@ export function hostOptionLabel(v: string, label: string, hosts: LlmHostState[],
 	return `작업 호스트: ${label}${st}`;
 }
 // [WHY 2026-12-18] 사용자 «Code 와 챗에서 Qwen4 말고 미스트랄5 나노 선택» — 모델 목록(`/api/llm/status` models)의 `hosts` = 그 모델이 도는
-//   호스트(나노 = gpu2 vLLM). 없으면 Basalt 모델이라 어느 호스트든. 모델이 호스트를 정하면 다른 호스트 선택지를 막고(자동은 늘 된다),
+//   호스트(나노 = gpu2 의 따로 띄우는 Basalt). 없으면 Basalt 모델이라 어느 호스트든. 모델이 호스트를 정하면 다른 호스트 선택지를 막고(자동은 늘 된다),
 //   모델을 바꿨는데 고른 호스트가 안 되면 자동으로 돌린다 — 서버(llm-backend nanoHostError)도 같은 규칙으로 거절한다.
 export type LlmModelInfo = { name: string; ctx: number | null; vision: boolean; hosts?: string[] };
 
