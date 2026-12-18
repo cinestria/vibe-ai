@@ -44,6 +44,8 @@
 | 유튜브 링크 분석 — «인터넷»(WebFetch · fetch_url)만으로 | 페이지에는 제목 · 설명뿐이라 모델이 «영상을 볼 수 없다»거나 자막 유무를 지어냄 → 대본 · 화면을 가져오는 명령을 따로 둠: `yt-dlp` 대본(`yt-transcript`) · `ffmpeg` 화면(`yt-frames`). Code = `host_commands`(데몬이 샌드박스 밖에서 돌림 · 그림은 `HOST_CMD_OUT` → 작업 폴더) · Chat = 도구 `youtube_transcript` · `youtube_frames`. 샌드박스 네트워크에 유튜브를 열지 않음 · 영상째 넣는 방식은 로컬 모델로 안 됨 | 노트 y14akr |
 | 유튜브 화면 뽑기 방식 | 원격 스트림을 ffmpeg 로 직접 훑기 = 403 · 1080p 키프레임 훑기 = 15분 영상에 5분 넘게 → **한눈에 보기 = 360p 를 받아(≈5MB) 장면 바뀜 + 최대 간격으로 골라 4×4 모음 · 크게 보기 = 고른 시각만 긴 변 ≤1920 스트림에서 한 장씩**(장당 3~5초). 칸에 시각을 찍는 drawtext 가 brew ffmpeg 에 없어 시각표를 글로 붙임 | 노트 y14akr |
 | 잡이 예산을 채운 GPU 호스트에 Qwen4 자리 만들기 — 잡 대기열 예산을 손으로 줄이기 · 자리 표시 잡 행 | 장부 `agent_reserve_gb`(스위치) + 잡 대기열의 규약 밖 몫 = max(실측, 예약) — 예산을 바꾸면 모델이 올라간 뒤 두 번 세고(예산 −50 · 규약 밖 +44), 자리 표시 잡은 하트비트 정리에 걸린다. 맥은 뺐다(맥 예비 메모리는 규약 밖 실측에 안 잡힘) | 노트 r7qa2e |
+| gpu1 H3 영상(FL2VA) — 공식 MiniMaxAI bf16 · 고정 ComfyUI 서비스 | 공식 판은 FL2VA 만 144GB · GPU 4장 예시라 못 올림 → Comfy-Org 의 int8_convrot 묶음(≈ 42GB · cu130 torch 그대로). 고정 서비스 대신 그림 서버가 ComfyUI 를 **자식**(«AI 모델» `image:video`)으로 띄우고 유휴 5분에 끈다 — 다른 모델과 메모리 장부를 같이 쓴다 | 노트 h3vlra |
+| H3-Image 에 LoRA — diffusers 그림 서버(`h3`)에 얹기 · 영상 LoRA 를 그림에 | diffusers 판은 올릴 때 Linear 를 int8 로 바꿔 LoRA 를 못 받음 → 같은 ComfyUI 로 그리는 모델 `h3c`. 영상 LoRA 도 H3-Image 에 소리 층 2개만 빼고 붙고 그림을 바꾼다(망가짐 없음 · 따로 학습된 가중치라 효과는 시험으로 확인). ComfyUI 를 둘 띄우면 영상 · 그림 가중치를 같이 쥐어 가용이 바닥 → 한 프로세스 · 종류가 바뀌면 `/free` | 노트 h3vlra |
 
 ## 🔧 갱신 규칙
 
