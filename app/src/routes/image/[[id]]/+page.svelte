@@ -132,8 +132,10 @@
 		}
 	}
 
+	// [WHY 2026-12-18] 사용자 «생성 버튼 누르거나 이미지 탭을 새로고침하면 프롬프트가 사라져야» — 프롬프트는 남기지 않는다(설정만 남긴다).
+	//   생성하면 입력칸을 비운다(큐 카드 · 결과에 글이 남는다 · «프롬프트·시드 가져오기»로 되살린다).
 	function save() {
-		localStorage.setItem(KEY, JSON.stringify({ prompt, sizeIdx, seed, model, lora, loraStrength }));
+		localStorage.setItem(KEY, JSON.stringify({ sizeIdx, seed, model, lora, loraStrength }));
 	}
 
 	// 참조 한도(장수·전송 상한) — 생성과 «다듬기» 버튼이 같이 쓴다
@@ -159,6 +161,7 @@
 			...jobs,
 			{ key: ++jobSeq, prompt: prompt.trim(), model, width: w, height: h, seed: seed.trim() === '' ? null : Number(seed), images: [...refs], lora: takesLora(mi) && lora ? lora : null, loraStrength: Number(loraStrength), state: 'wait', started: Date.now() }
 		];
+		prompt = '';
 		strip?.scrollTo({ left: 0, behavior: 'smooth' }); // 새 자리표시 카드(줄 맨 앞)가 보이게
 		pump();
 	}
@@ -374,7 +377,6 @@
 	onMount(() => {
 		try {
 			const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-			prompt = s.prompt ?? '';
 			sizeIdx = Number(s.sizeIdx) || 0;
 			seed = s.seed ?? '';
 			if (isImageModel(s.model)) model = s.model;
@@ -459,7 +461,7 @@
 			</button>
 		</div>
 		<p class="mnote">영어·중국어가 가장 잘 먹힌다 · 자세할수록 좋다</p>
-		<textarea id="prompt" bind:value={prompt} onkeydown={onKey} oninput={save} rows="9" placeholder="A cozy reading nook by a rainy window, warm lamp light, photorealistic…"></textarea>
+		<textarea id="prompt" bind:value={prompt} onkeydown={onKey} rows="9" placeholder="A cozy reading nook by a rainy window, warm lamp light, photorealistic…"></textarea>
 
 		<div class="row">
 			<label class="lbl" for="size">크기</label>
