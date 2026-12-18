@@ -1,7 +1,7 @@
 // [WHY 2026-12-09] Chat(/llm) · Code(/agent) 공용 설정 — 사용자 «코드 헤더도 Chat 헤더처럼 동일하게 모델 선택과 생각 수준 선택,
 //   그리고 수식, 인터넷, 그림, 한국어 고정 체크박스가 나와야 돼». 값은 같은 localStorage(`llm-backend:v1`)에 산다 — 한 탭에서 고치면
 //   다른 탭으로 갈 때 그대로 반영된다. msgs/chatId 는 Chat 전용이라 savePrefs 의 extra 로 같이 쓴다.
-//   Code 탭은 이 값을 지시 본문과 함께 서버로 보낸다 — bin/qwen-local 은 환경변수(QWEN_LOCAL_MODEL/THINK/WEB/KOREAN)로 받는다.
+//   Code 탭은 이 값을 지시 본문과 함께 서버로 보낸다 — bin/llm-local 은 환경변수(QWEN_LOCAL_MODEL/THINK/WEB/KOREAN)로 받는다.
 export const STORE = 'llm-backend:v1';
 /** 생각 기본값을 바꾼 판 — 저장분의 thinkRev 가 이 값과 다르면 저장된 think 를 무시하고 새 기본(high)을 쓴다. */
 export const THINK_REV = 2;
@@ -12,7 +12,7 @@ export const THINKS = [
 	{ v: 'high', label: '생각 high · 기본' }
 ];
 // [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M». Claude Code 가 대화를 요약해 줄이는 기준(토큰) —
-//   모델 한도(Basalt 1M)는 그대로 두고 «언제 압축하나»만 고른다. 서버 → bin/qwen-local QWEN_LOCAL_COMPACT → CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+//   모델 한도(Basalt 1M)는 그대로 두고 «언제 압축하나»만 고른다. 서버 → bin/llm-local QWEN_LOCAL_COMPACT → CLAUDE_CODE_AUTO_COMPACT_WINDOW.
 export const COMPACTS = [
 	{ v: 131072, label: '압축 128K' },
 	{ v: 262144, label: '압축 256K' },

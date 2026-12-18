@@ -13,10 +13,10 @@ import type { Ev, Run } from './local-agent';
  * [WHY 2026-12-10] 사용자: Qwen 은 잡을 기다리려고 `sleep 200; remote-op-agent jobs …` 를 반복해 턴을 붙잡는다(문맥·호스트 슬롯).
  *   오래 기다리는 일(잡 완료 대기·긴 빌드·긴 스크립트)을 «턴 밖»에 걸어 두고 턴을 끝내면, 그 일이 끝났을 때 «같은 실행(같은 세션)»이
  *   그 결과에서부터 이어 간다. 모델이 부르는 곳 = bin/agent-bg(샌드박스 안 · 스튜디오 서버에 유닉스 소켓 HTTP — 루프백 TCP 는 샌드박스가
- *   막으므로 · bin/remote-op-agent 가 중계 소켓에 붙는 것과 같은 모양). 실행 = 이 서버가 bin/qwen-local-bg 로 띄운 프로세스(그룹째 분리).
- * 🔑 울타리: 실행 명령은 bin/qwen-local-sandbox `--net sockets-only`(네트워크 전부 거부 + 이 작업의 중계 소켓만)에서 돈다 — 기본 모드의
- *   localhost 전체 열람(스튜디오 API·로컬 PG·Basalt 중계)을 오래 도는 일에 열지 않는다. 중계 3종의 기동부는 bin/lib/qwen-relays.sh 한 곳.
- * 🔑 이 실행 전용 소켓: 실행마다 /private/tmp/ql-bg-<id>.sock 를 이 서버가 열고(bin/qwen-local 이 allowUnixSockets 에 싣는다) — 받는 동사는
+ *   막으므로 · bin/remote-op-agent 가 중계 소켓에 붙는 것과 같은 모양). 실행 = 이 서버가 bin/llm-local-bg 로 띄운 프로세스(그룹째 분리).
+ * 🔑 울타리: 실행 명령은 bin/llm-local-sandbox `--net sockets-only`(네트워크 전부 거부 + 이 작업의 중계 소켓만)에서 돈다 — 기본 모드의
+ *   localhost 전체 열람(스튜디오 API·로컬 PG·Basalt 중계)을 오래 도는 일에 열지 않는다. 중계 3종의 기동부는 bin/lib/llm-relays.sh 한 곳.
+ * 🔑 이 실행 전용 소켓: 실행마다 /private/tmp/ql-bg-<id>.sock 를 이 서버가 열고(bin/llm-local 이 allowUnixSockets 에 싣는다) — 받는 동사는
  *   register·status·log·stop 뿐(스튜디오의 다른 API 로 가는 길은 없다). 토큰(실행마다 발급)이 경로의 첫 조각이라 다른 실행의 작업은 못 건드린다.
  * 🔑 수명: 작업 = {id, runId, label, cmd, pid, status, exitCode, startedAt, endedAt} — RunMeta.bgJobs 에 disks(runs/<id>.json)로 남는다.
  *   출력 = runs/<runId>.bg/<jobId>.log(새·옛 실행 같음 — 실행 폴더 밖 = 모델 쓰기 범위 밖 · local-agent-paths.ts [WHY 2026-12-11]).
@@ -52,7 +52,7 @@ export type BgHost = {
 	saveMeta(r: Run): void;
 	getRun(id: string): Run;
 	allRuns(): Run[];
-	/** 도구 자리(bin/qwen-local-bg 가 있는 곳) — 그 실행의 대상이 멀쩡한지도 먼저 본다 */
+	/** 도구 자리(bin/llm-local-bg 가 있는 곳) — 그 실행의 대상이 멀쩡한지도 먼저 본다 */
 	repo(r: Run): string;
 	/** [WHY 2026-12-12] 그 실행의 대상 경로 env(VIBE_AI_TARGET · _TARGET_CONFIG · _DATA · _HOME) — 한 데몬이 여러 대상을 맡는다 ⇒
 	 *  실행기(셸 bin/lib/target.sh)가 프로세스의 기본 대상이 아니라 «이 실행의 대상»을 보게 띄울 때마다 싣는다. */
@@ -77,7 +77,7 @@ const flushTimers = new Map<string, NodeJS.Timeout>(); // runId → 이어 감 �
 const pendingDone = new Map<string, string[]>(); // runId → 끝나서 묶음 대기 중인 jobId
 const sockets = new Map<string, http.Server>(); // runId → 이 실행 전용 유닉스 소켓 서버
 
-/** 실행마다 발급하는 토큰 — bin/qwen-local 가 QWEN_LOCAL_BG(http://bg/<토큰>)로 싣는다. 이름에 TOKEN 이 든 변수는
+/** 실행마다 발급하는 토큰 — bin/llm-local 가 QWEN_LOCAL_BG(http://bg/<토큰>)로 싣는다. 이름에 TOKEN 이 든 변수는
  *  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB 이 셸에서 지우므로(실측) 토큰은 주소 경로에 실린다(db-ro 중계와 같은 이유). */
 /** [WHY 2026-12-11] 서버가 다시 뜬 뒤 도는 턴에 다시 붙을 때 — 그 턴에 준 토큰을 되살린다(모델의 bin/agent-bg 가 같은 토큰으로 계속 부른다). */
 export function seedBgToken(runId: string, tok: string) {
@@ -181,13 +181,13 @@ function trimDone(jobs: BgJob[]): BgJob[] {
 	return jobs.filter((j) => !drop.has(j.id));
 }
 
-/** 실행기(bin/qwen-local-bg)를 프로세스 그룹째(detached)로 띄운다 — stdout·stderr 는 로그 파일로, 종료 코드는 exit 파일로도.
+/** 실행기(bin/llm-local-bg)를 프로세스 그룹째(detached)로 띄운다 — stdout·stderr 는 로그 파일로, 종료 코드는 exit 파일로도.
  *  exit 이벤트로 끝을 읽고(서버가 사는 동안) · exit 파일은 서버 재시작 뒤 고아 작업의 결과를 이어 읽는 안전판이다. */
 function spawnBgJob(r: Run, job: BgJob) {
 	if (!host) return;
 	fs.mkdirSync(bgDir(r), { recursive: true });
 	const logFd = fs.openSync(bgLog(job, r), 'a');
-	const child = spawn(path.join(host.repo(r), 'bin/qwen-local-bg'), ['--', ...job.cmd], {
+	const child = spawn(path.join(host.repo(r), 'bin/llm-local-bg'), ['--', ...job.cmd], {
 		cwd: host.repo(r),
 		detached: true,
 		stdio: ['ignore', logFd, logFd],

@@ -14,10 +14,10 @@
 
 | 겹 | 하는 일 | 정본 | 🔴 우회하면 |
 | :--- | :--- | :--- | :--- |
-| 환경 비움 | `env -i` — Claude Code 에 필요한 최소 env 만 | `bin/qwen-local` | 사용자 셸의 자격 증명이 모델에 새는다 |
-| 설정 출처 | `--setting-sources user` · `--strict-mcp-config`(MCP 없음) · 설정은 정책 파일에서 합성 — 모델이 `.claude/settings.json` 을 고쳐도 안 반영 | `bin/qwen-local` + `guard/settings.json` | 권한 주입 |
+| 환경 비움 | `env -i` — Claude Code 에 필요한 최소 env 만 | `bin/llm-local` | 사용자 셸의 자격 증명이 모델에 새는다 |
+| 설정 출처 | `--setting-sources user` · `--strict-mcp-config`(MCP 없음) · 설정은 정책 파일에서 합성 — 모델이 `.claude/settings.json` 을 고쳐도 안 반영 | `bin/llm-local` + `guard/settings.json` | 권한 주입 |
 | 권한 거부 | `.env` · 키 · `*.pem` · `~/.ssh` 등 읽기 거부 · `.claude` · `.local_llm` · `.githooks` · `.git` 편집 거부 · `git push` · `git add -A` 등 명령 거부 | `<대상 설정>/settings.json` — tools · bash 절 | 비밀 유출 · 원격 쓰기 |
-| 샌드박스 | Seatbelt — 네트워크 허용 목록(crates.io · npm 레지스트리) · 로컬 바인딩 off | sandbox 절 + `bin/qwen-local-sandbox` | 외부로 데이터 보냄 |
+| 샌드박스 | Seatbelt — 네트워크 허용 목록(crates.io · npm 레지스트리) · 로컬 바인딩 off | sandbox 절 + `bin/llm-local-sandbox` | 외부로 데이터 보냄 |
 | 명령 검사 | 확정 거부(push · rm -r · 배포 등 목록) → 확정 허용(sed · awk · cargo 쌍 등 목록) → 나머지 전부 Granite 점수(관문이 미리 만든 것 · 없으면 바로 청함 · [GATE](GATE.md)) — deny/ask/write | `guard.py` + bash 절 | 모르는 명령이 검사 없이 돈다 |
 | 승인 | 「확인」 명령 → 웹 앱 승인 카드 — **걸린 부분**(걸린 글자 · 정책 규칙)과 **목록 밖 조각**을 보여 준다 · 600초 초과 = 거부 · 데몬에 못 닿으면 거부(다시 뜨는 중이면 120초까지 다시 청함) | `guard.py` | 위험 명령이 사람 확인 없이 돈다 |
 | DB 읽기 중계 | SELECT 만 · 60초 · 500행 · 읽기 전용 역할 | `db-ro-broker.mjs` | 대상 운영 DB 쓰기 |
@@ -48,7 +48,7 @@
 승인 카드에는 **걸린 부분**(걸린 글자 · 정책 규칙 정규식)과 **목록 밖 조각**이 찍힌다. 여기문서(`cat > f <<'EOF' … EOF`)의
 본문은 파일에 쓰는 글자라 조각에서 빼고(«본문 N줄은 조각에서 뺌»), 여는 줄은 «여기문서로 쓰기 → 대상 경로»로 보인다 — 안내 줄만 그렇고,
 검사 모델은 본문까지 포함한 명령 전체를 판정한다. 판정 기록 =
-`$VIBE_AI_DATA/qwen-local/guard.jsonl`. 무인 실행(`qwen-local-task` · 예약)에서 승인 카드 =
+`$VIBE_AI_DATA/qwen-local/guard.jsonl`. 무인 실행(`llm-local-task` · 예약)에서 승인 카드 =
 누를 사람이 없어 멈춘다(OPERATIONS «자주 막히는 곳»).
 
 ## 샌드박스 밖 명령 `host_commands` — 권한은 모델에게 주지 않는다
@@ -132,7 +132,7 @@
 ## 병합 관문
 
 모델은 main 에 push 못 한다(`git push` 거부 — 겹 표). 「main 에 병합 · 푸시」 = 사람 버튼 →
-`bin/qwen-local-check` 자동 검사 다이얼로그 → 통과하면 임시 워크트리에서 병합해 `HEAD:main` 푸시.
+`bin/llm-local-check` 자동 검사 다이얼로그 → 통과하면 임시 워크트리에서 병합해 `HEAD:main` 푸시.
 보호 경로는 `<대상 설정>/protected-paths.re` 로 경고한다.
 검사 전에 main 이 앞서 갔으면 서버가 먼저 main 을 실행 브랜치에 합친다(«검사 전 서버 병합») — 검사는 «병합될 모양»에서 돈다.
 충돌이면 같은 세션 Qwen 에게 풀라고 맡기고, 합친 뒤엔 head 가 바뀌므로 울타리 파일이 있으면 «울타리 검토 완료»를 다시 받는다.

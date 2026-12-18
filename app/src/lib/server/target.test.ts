@@ -35,7 +35,7 @@ describe('parseTargetConfig', () => {
 // [WHY 2026-12-12] 대상 등록부 — 데몬 하나가 여러 대상을 맡는다. 기본 대상(env) + `.env.<이름>` 파일마다 하나.
 //   🔴 대상을 잘못 고르면 다른 저장소의 정책·데이터 폴더로 돈다 ⇒ 이름 → 경로 해석을 여기서 잠근다.
 describe('대상 등록부', () => {
-	const HOME = path.resolve(__dirname, '../../../..'); // 이 저장소(bin/qwen-local 이 있다)
+	const HOME = path.resolve(__dirname, '../../../..'); // 이 저장소(bin/llm-local 이 있다)
 	const KEYS = ['VIBE_AI_HOME', 'VIBE_AI_TARGET', 'VIBE_AI_TARGET_CONFIG', 'VIBE_AI_DATA', 'VIBE_AI_PROFILE_DIR'] as const;
 	let saved: Record<string, string | undefined>;
 	let tmp: string;
@@ -139,7 +139,7 @@ describe('configPath', () => {
 	beforeEach(() => {
 		home = fs.mkdtempSync(path.join(os.tmpdir(), 'cfgpath-'));
 		fs.mkdirSync(path.join(home, 'bin'));
-		fs.writeFileSync(path.join(home, 'bin/qwen-local'), ''); // toolHome 표식
+		fs.writeFileSync(path.join(home, 'bin/llm-local'), ''); // toolHome 표식
 		process.env.VIBE_AI_HOME = home;
 	});
 	afterEach(() => {

@@ -27,7 +27,7 @@ export class ChatReqError extends Error {
 const EFFORT: Record<string, string> = { false: 'none', none: 'none', low: 'low', medium: 'medium', high: 'high' };
 // [WHY 2026-12-18] 미스트랄 5 나노 — 생각을 끌 수 없고 단계는 low · high · max 뿐(모델 카드). 끔·low → low · medium·high → high.
 //   샘플링은 카드 권장값(temperature 1 · top_p 1 · min_p 0.005) — top_p 를 낮추면 끝없는 생성이 잦다(카드 경고).
-// [WHY 2026-12-19] 나노에 medium 은 없다(low · high · max) — 실측 low 가 high 와 점수가 같거나 높고 빨라 medium 은 low 로(bin/qwen-local 과 같은 표).
+// [WHY 2026-12-19] 나노에 medium 은 없다(low · high · max) — 실측 low 가 high 와 점수가 같거나 높고 빨라 medium 은 low 로(bin/llm-local 과 같은 표).
 export const NANO_EFFORT: Record<string, string> = { false: 'low', none: 'low', low: 'low', medium: 'low', high: 'high' };
 export function modelParams(model: string, think: string): Record<string, unknown> {
 	// stream_options — timings 가 없는 서버(예전 나노 vLLM)도 있다: 끝 조각의 usage 로 토큰을 센다(속도 = 첫 조각~끝 조각 시간)

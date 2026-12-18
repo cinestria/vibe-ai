@@ -63,7 +63,7 @@ import { commentOnlyChange } from './local-agent-comment-only';
 import { pickTarget, protectedRe, target, targetConfig, targetConfigDir, targetEnv, targetNames, targetRepo, toolHome } from './target';
 
 /**
- * 로컬 에이전트 — 스튜디오에서 지시하면 gpu1 로컬 모델(Basalt Qwen4)이 Claude Code(`bin/qwen-local`)로
+ * 로컬 에이전트 — 스튜디오에서 지시하면 gpu1 로컬 모델(Basalt Qwen4)이 Claude Code(`bin/llm-local`)로
  * 실행마다 새로 만든 git 워크트리에서 작업하고, 끝나면 스튜디오가 커밋·푸시한다.
  *
  * [WHY 2026-12-06] 사용자: 「스튜디오에서 클로드에서 작업하는것 처럼 명령을 내리면 로컬 저장소와 워크트리에서 작업을 진행하고
@@ -84,14 +84,14 @@ import { pickTarget, protectedRe, target, targetConfig, targetConfigDir, targetE
  *   옛 실행(도는 중)은 지금 경로 그대로. 대화 기록·실행 정보는 밖에 남는다(runs/ — 보관 탭이 읽는다).
  * 🔑 main 병합은 사용자의 main 작업 트리를 건드리지 않는다 — origin/main 의 임시 detached 워크트리에서 병합해 `HEAD:main` 으로 푸시.
  * 🔴 dev(로컬 스튜디오) 전용. Vercel 배포본에는 저장소도 claude 도 없다 ⇒ 이유를 담아 실패한다.
- * [WHY 2026-12-07] 사용자 「로컬 에이전트 화면에도 테스트 확인 칸과 런 전용 시험 DB 를 붙여」 — bin/qwen-local-task 와 같은 관문:
- *   ① 검사 = main 병합 직전 한 번(병합 다이얼로그 → checkAndMerge · `bin/qwen-local-check` · Seatbelt · 통과 0개 = 실패 · 모델 보고를 믿지 않는다).
+ * [WHY 2026-12-07] 사용자 「로컬 에이전트 화면에도 테스트 확인 칸과 런 전용 시험 DB 를 붙여」 — bin/llm-local-task 와 같은 관문:
+ *   ① 검사 = main 병합 직전 한 번(병합 다이얼로그 → checkAndMerge · `bin/llm-local-check` · Seatbelt · 통과 0개 = 실패 · 모델 보고를 믿지 않는다).
  *      검사 명령은 서버가 바뀐 파일로 고른다(2026-12-09 사용자 «시스템이 자동으로» · `./local-agent-checks`).
  *      [WHY 2026-12-07] 턴마다 도는 «턴 끝 확인 + 실패하면 모델에게 되돌림(재시도 N)»도 있었으나 사용자 「AI 끼리면 몰라도 사람이랑
- *      작업할 땐 거의 못 쓴다 — 삭제」로 지웠다. 사람은 터미널 패널에서 직접 돌려 보고 이어서 지시한다. (CLI bin/qwen-local-task 의
+ *      작업할 땐 거의 못 쓴다 — 삭제」로 지웠다. 사람은 터미널 패널에서 직접 돌려 보고 이어서 지시한다. (CLI bin/llm-local-task 의
  *      확인·재시도는 Claude 가 지휘하는 경로라 그대로다.)
  *   ② 런 전용 시험 DB: 실행마다 로컬 docker(54322) 안에 DB 하나(`bin/db-local run-db` · 워크트리 db/schemas 템플릿). 모델은
- *      bin/qwen-local 의 소켓 중계로, 병합 전 검사·터미널 셸은 TCP 로 붙는다. 실행을 버릴 때 지운다.
+ *      bin/llm-local 의 소켓 중계로, 병합 전 검사·터미널 셸은 TCP 로 붙는다. 실행을 버릴 때 지운다.
  *   ③ 보호 경로(`<대상 설정>/protected-paths.re` — 운영 코드·실행기·스키마·배포)를 건드린 커밋은 병합 다이얼로그가 경고한다.
  *   ④ node_modules 를 본 저장소에서 APFS 클론(cp -c, 블록 공유) — 없으면 TS 시험을 못 돌린다.
  * [WHY 2026-12-07] 배포 = «준비는 Qwen, 실행은 사람의 버튼»(사용자 「Qwen이 배포도 가능했으면」 → 이 방식 선택):
@@ -172,7 +172,7 @@ export interface RunMeta {
 	auto?: AutoState; // [WHY 2026-12-10] 연속 실행 — 턴이 끝나도 다음 사이클을 새 실행으로 이어 간다(local-agent-auto.ts)
 	lastCtx?: number; // 마지막 usage 의 컨텍스트 토큰(입력+캐시 읽기+캐시 생성) — 사이드바 목록 % 표시용
 	bgJobs?: BgJob[]; // [WHY 2026-12-10] 백그라운드 작업 기록(bin/agent-bg) — 디스크에 남고 서버 재시작 뒤에도 확인된다(local-agent-bg.ts)
-	turn?: TurnState; // [WHY 2026-12-11] 도는 턴(떼어 띄운 bin/qwen-local) — 서버가 다시 떠도 이 값으로 다시 붙는다(local-agent-turn.ts)
+	turn?: TurnState; // [WHY 2026-12-11] 도는 턴(떼어 띄운 bin/llm-local) — 서버가 다시 떠도 이 값으로 다시 붙는다(local-agent-turn.ts)
 	// [WHY 2026-12-17] 예약 작업이 띄운 실행 — 사이드바 «⏰» 표시(local-agent-schedule.ts).
 	//   talked = 사람이 이 실행에 이어서 지시를 보냈다(noteTalked) — 사용자 «클로드 처럼 예약 작업에서 추가로 대화한 작업만 작업탭에»: 작업 탭은 talked 인 것만 보인다.
 	schedule?: { id: string; title: string; talked?: boolean };
@@ -315,7 +315,7 @@ initBgHost({
 	saveMeta,
 	getRun,
 	allRuns: () => [...S.runs.values()],
-	repo: (r) => (repoRoot(r.target), toolHome()), // bin/qwen-local-bg = 도구 자리(대상 확인은 repoRoot 가 먼저)
+	repo: (r) => (repoRoot(r.target), toolHome()), // bin/llm-local-bg = 도구 자리(대상 확인은 repoRoot 가 먼저)
 	env: (r) => targetEnv(r.target),
 	drain: (r) => void drainQueue(repoRoot(r.target), r, r.lastOrigin ?? '')
 });
@@ -668,8 +668,8 @@ export function readOlder(id: string, before: number, limit: number): { from: nu
 
 // [WHY 2026-12-18] 출처 꼬리말 = 실제로 돈 모델 · 호스트(미스트랄 5 나노가 생겼다 — 예전엔 «qwen4 · gpu1» 고정이라 나노 실행 커밋의 출처가 틀렸다).
 export function generatedBy(model?: string, host?: string): string {
-	if (model === 'mistral-5-nano') return 'qwen-local (mistral-5-nano · gpu2 Basalt)';
-	return `qwen-local (${model || 'qwen4-35b-a3b'} · ${host === 'mac' ? 'mac oMLX' : `${host || 'gpu1'} Basalt`})`;
+	if (model === 'mistral-5-nano') return 'llm-local (mistral-5-nano · gpu2 Basalt)';
+	return `llm-local (${model || 'qwen4-35b-a3b'} · ${host === 'mac' ? 'mac oMLX' : `${host || 'gpu1'} Basalt`})`;
 }
 
 const STUDIO_PROMPT = (r: Run, pg?: boolean, by = generatedBy()) =>
@@ -889,7 +889,7 @@ function newId(): string {
 }
 
 // [WHY 2026-12-09] model·think·web·korean = Code(/agent) 헤더의 공용 설정(사용자 «Chat 헤더처럼 동일하게») —
-//   bin/qwen-local 환경변수(QWEN_LOCAL_MODEL/THINK/WEB/KOREAN)로 넘긴다. 없으면 런처 기본값(예전 행동) 그대로.
+//   bin/llm-local 환경변수(QWEN_LOCAL_MODEL/THINK/WEB/KOREAN)로 넘긴다. 없으면 런처 기본값(예전 행동) 그대로.
 type StartOpts = {
 	prompt: string;
 	images?: string[];
@@ -899,7 +899,7 @@ type StartOpts = {
 	origin: string;
 	model?: string;
 	think?: string;
-	compact?: number; // [WHY 2026-12-10] 자동 압축 기준(토큰) — bin/qwen-local QWEN_LOCAL_COMPACT
+	compact?: number; // [WHY 2026-12-10] 자동 압축 기준(토큰) — bin/llm-local QWEN_LOCAL_COMPACT
 	web?: boolean;
 	korean?: boolean;
 	host?: LlmHostChoice;
@@ -977,7 +977,7 @@ export async function startRun(opts: StartOpts): Promise<string> {
 		}
 		if (S.merging?.has(prev.id)) throw new Error('병합 전 검사·병합이 진행 중이다 — 끝난 뒤에');
 	}
-	// [WHY 2026-12-09] LLM 이 여러 호스트(gpu1 · gpu2 …)다 — 턴마다 스튜디오 배분기(`acquireLlm`)가 고르고 bin/qwen-local 에 QWEN_LOCAL_HOST 로 넘긴다.
+	// [WHY 2026-12-09] LLM 이 여러 호스트(gpu1 · gpu2 …)다 — 턴마다 스튜디오 배분기(`acquireLlm`)가 고르고 bin/llm-local 에 QWEN_LOCAL_HOST 로 넘긴다.
 	//   턴이 끝날 때까지 그 호스트를 «바쁨» 으로 쥔다(도구를 도는 동안 Basalt 는 놀고 있는 것처럼 보여 다음 실행이 같은 곳으로 몰린다).
 	//   사용자가 헤더에서 호스트를 정하면(gpu1 · gpu2) 그곳만 — 자리가 없으면 다른 곳으로 넘기지 않고 사유로 거절한다.
 	//   워크트리를 만들기 «전에» 잡는다 — 거절된 지시가 빈 실행을 사이드바에 남기지 않게.
@@ -1198,7 +1198,7 @@ function runTurn(
 	const args = ['-p', opts.prompt, '--output-format', 'stream-json', '--verbose'];
 	if (r.sessionId) args.push('--resume', r.sessionId);
 	// [WHY 2026-12-10] 백그라운드 작업(bin/agent-bg) — 이 실행 전용 유닉스 소켓 + 토큰을 싣는다(샌드박스는 루프백 TCP 를 막으므로
-	//   서버 주소도 소켓이다). bin/qwen-local 이 소켓을 allowUnixSockets 에 싣고 QWEN_LOCAL_BG(http://bg/<토큰>)로 모델에 넘긴다.
+	//   서버 주소도 소켓이다). bin/llm-local 이 소켓을 allowUnixSockets 에 싣고 QWEN_LOCAL_BG(http://bg/<토큰>)로 모델에 넘긴다.
 	const bgSock = ensureBgListener(r.id);
 	const bgToken = bgSock ? ensureBgToken(r.id) : undefined;
 	const env: NodeJS.ProcessEnv = {
@@ -1206,7 +1206,7 @@ function runTurn(
 		...targetEnv(r.target), // [WHY 2026-12-11] 앱과 실행기가 같은 대상·설정·데이터 폴더를 보게
 		QWEN_LOCAL_HOST: lease.host,
 		QWEN_LOCAL_WORKDIR: r.wt,
-		// [WHY 2026-12-10] 실행 폴더 — bin/qwen-local 이 TMPDIR·샌드박스 쓰기·다른 실행 읽기 거부를 이 폴더에 건다(새 실행만; 옛 실행은 예전 동작).
+		// [WHY 2026-12-10] 실행 폴더 — bin/llm-local 이 TMPDIR·샌드박스 쓰기·다른 실행 읽기 거부를 이 폴더에 건다(새 실행만; 옛 실행은 예전 동작).
 		...(r.root ? { QWEN_LOCAL_RUN_ROOT: r.root } : {}),
 		QWEN_LOCAL_RUN_ID: r.id,
 		// [WHY 2026-12-10] 사용자 «그 세션에서 허용했던 건 기억해 놨다가 자동으로 허용» — 기억 범위 = 연속 실행 사슬 전체(사이클마다 새 실행이라)
@@ -1226,10 +1226,10 @@ function runTurn(
 	const files = turnFiles(runDir(r), r.id);
 	let sh: number;
 	try {
-		sh = spawnDetached(tool('bin/qwen-local'), args, { cwd: repo, env, files });
+		sh = spawnDetached(tool('bin/llm-local'), args, { cwd: repo, env, files });
 	} catch (e) {
 		lease.release();
-		emit(r, { t: 'error', v: `qwen-local 을 띄우지 못했다: ${(e as Error).message}` });
+		emit(r, { t: 'error', v: `llm-local 을 띄우지 못했다: ${(e as Error).message}` });
 		setStatus(r, 'error');
 		return;
 	}
@@ -1308,7 +1308,7 @@ function followTurn(repo: string, r: Run, release: () => void) {
 		busy = true;
 		try {
 			// 끝 판정 — exit 파일이 먼저. 감싸개가 사라졌는데 exit 가 없으면(강제 종료) 끝으로 본다(그 사이 exit 가 생겼을 수 있어 한 번 더 읽는다).
-			// [WHY 2026-12-11] 그리고 «그룹이 다 사라졌을 때»만 끝 — qwen-local 이 끝나도 그 아래 claude 가 남으면 같은 워크트리에서 계속 일한다
+			// [WHY 2026-12-11] 그리고 «그룹이 다 사라졌을 때»만 끝 — llm-local 이 끝나도 그 아래 claude 가 남으면 같은 워크트리에서 계속 일한다
 			//   (실측 fo6l). 남은 것이 있으면 그룹을 멈추고(한 번) 사라질 때까지 마무리를 미룬다.
 			let code = exitCode(files);
 			let done = code !== undefined || !alive(t.sh);
@@ -1349,7 +1349,7 @@ function followTurn(repo: string, r: Run, release: () => void) {
 			if (a.run === r.id && a.state === 'pending') decide(a.id, 'deny', '실행이 끝남');
 		const { final: finalText, ok, opts, before } = t;
 		if (code !== 0 && !ok)
-			emit(r, { t: 'error', v: `qwen-local 이 코드 ${code ?? signal} 로 끝났다` });
+			emit(r, { t: 'error', v: `llm-local 이 코드 ${code ?? signal} 로 끝났다` });
 		// 턴 상태를 먼저 지운다 — 마무리 중에 서버가 죽으면 다시 붙지 않고 쉼으로 남는다(마무리 두 번보다 안전)
 		r.turn = undefined;
 		saveMeta(r);
@@ -1415,8 +1415,8 @@ function followTurn(repo: string, r: Run, release: () => void) {
 	};
 }
 
-/** [WHY 2026-12-11] 도는 턴 멈추기 = 그 그룹 전체(qwen-local · claude · 중계)에 TERM → 5초 뒤 남았으면 KILL(local-agent-turn killTurnGroup).
- *  qwen-local 에만 보내면 그 아래 claude 가 살아남아 같은 워크트리에서 계속 일한다(실측 fo6l 12-11). */
+/** [WHY 2026-12-11] 도는 턴 멈추기 = 그 그룹 전체(llm-local · claude · 중계)에 TERM → 5초 뒤 남았으면 KILL(local-agent-turn killTurnGroup).
+ *  llm-local 에만 보내면 그 아래 claude 가 살아남아 같은 워크트리에서 계속 일한다(실측 fo6l 12-11). */
 function killTurn(r: Run) {
 	if (!r.turn) return;
 	killTurnGroup(r.turn.sh);
@@ -1492,13 +1492,13 @@ async function drainQueue(repo: string, r: Run, origin: string) {
 	}
 }
 
-/** 🔒 bin/qwen-local-check(본 저장소 것 — 워크트리 사본은 모델이 고칠 수 있다)로 워크트리에서 검사 명령을 돌린다. */
+/** 🔒 bin/llm-local-check(본 저장소 것 — 워크트리 사본은 모델이 고칠 수 있다)로 워크트리에서 검사 명령을 돌린다. */
 async function runCheck(repo: string, r: Run, cmd: string): Promise<{ ok: boolean; tail: string }> {
 	emit(r, { t: 'check_start', cmd });
 	const t0 = Date.now();
 	// [WHY 2026-12-07] 줄 단위로 흘린다(check_log) — 병합 다이얼로그·터미널 패널 «검사 출력» 탭이 실시간으로 보인다.
 	//   그전엔 끝날 때까지 버퍼링해 엔진 첫 빌드(수 분) 동안 화면이 비어 있었다. 기록은 배포 로그와 같은 상한(4000줄).
-	const child = spawn(tool('bin/qwen-local-check'), [r.wt, cmd], {
+	const child = spawn(tool('bin/llm-local-check'), [r.wt, cmd], {
 		cwd: repo,
 		env: { ...process.env, ...targetEnv(r.target), ...(r.pgurl ? { LOCAL_PG_URL: r.pgurl } : {}) },
 		stdio: ['ignore', 'pipe', 'pipe']
@@ -1572,7 +1572,7 @@ function commitMessage(finalText: string, prompt: string, id: string, by = gener
 async function commitPending(r: Run, finalText: string, prompt: string, by?: string) {
 	const files = await changedPaths(r.wt);
 	if (!files.length) return;
-	const msgFile = path.join(os.tmpdir(), `qwen-local-msg-${r.id}.txt`);
+	const msgFile = path.join(os.tmpdir(), `llm-local-msg-${r.id}.txt`);
 	fs.writeFileSync(msgFile, commitMessage(finalText, prompt, r.id, by));
 	try {
 		await exec(['add', '--', ...files], r.wt);
@@ -1770,7 +1770,7 @@ export async function mergeToMain(id: string, origin = '') {
 	}
 }
 
-/** 병합 버튼 → 다이얼로그: 병합 전 검사를 워크트리에서 한 번 돌리고(bin/qwen-local-check · 터미널 패널 셸과 같은 울타리),
+/** 병합 버튼 → 다이얼로그: 병합 전 검사를 워크트리에서 한 번 돌리고(bin/llm-local-check · 터미널 패널 셸과 같은 울타리),
  *  통과하면 main 병합·푸시. 바로 돌아오고 진행은 사건으로 흐른다(merge_check → check_* → merged | merge_done).
  *  [WHY 2026-12-07] 사용자 「main 자동 병합 대신 버튼 → 다이얼로그에서 검사 한 번 → 성공하면 병합 푸시」. */
 /** 병합 전 자동 검사 계획 — origin/main 과 갈라진 곳(merge-base)부터 이 브랜치가 바꾼 파일로 검사를 고른다(`./local-agent-checks`).

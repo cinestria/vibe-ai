@@ -95,7 +95,7 @@ export function autoCyclePrompt(
 }
 /** [WHY 2026-12-10] 사용자 «클로드처럼 한 세션에서 계속 돌아가게» — 다음 사이클을 «같은 실행(같은 세션 · --resume)» 의 이어서 지시로 넣는다.
  *  문맥은 세션에 그대로 있으니 직전 보고를 다시 붙이지 않는다. 원래 지시만 다시 싣는다 — 대화가 길어져 Claude Code 가 자동 압축하면
- *  처음 지시가 요약 속에서 흐려지기 때문이다(압축 창 = Basalt 1M · bin/qwen-local CTX_WIN). */
+ *  처음 지시가 요약 속에서 흐려지기 때문이다(압축 창 = Basalt 1M · bin/llm-local CTX_WIN). */
 export function autoContinuePrompt(original: string, cycle: number, max: number): string {
 	return [
 		`[연속 실행 사이클 ${cycle}/${maxLabel(max)}] 같은 세션에서 다음 사이클을 이어서 진행하라. 이미 한 것(이 세션에서 한 사이클들)은 반복하지 말 것.`,

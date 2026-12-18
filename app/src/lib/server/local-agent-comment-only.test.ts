@@ -46,7 +46,7 @@ describe('주석만 바뀐 울타리 파일 — commentOnlyChange', () => {
 	it('구문 오류 · 다룰 수 없는 확장자 · 같은 내용은 검토', async () => {
 		expect(await commentOnlyChange('a.ts', BASE, BASE + '\nconst = ;\n')).toBe(false);
 		expect(await commentOnlyChange('a.ts', BASE + '\nconst = ;\n', BASE + '\nconst = ; // x\n')).toBe(false);
-		expect(await commentOnlyChange('bin/qwen-local', '# a\necho 1\n', '# b\necho 1\n')).toBe(false);
+		expect(await commentOnlyChange('bin/llm-local', '# a\necho 1\n', '# b\necho 1\n')).toBe(false);
 		expect(await commentOnlyChange('guard/guard.py', '# a\nx = 1\n', '# b\nx = 1\n')).toBe(false);
 		expect(await commentOnlyChange('a.svelte', '<!-- a -->', '<!-- b -->')).toBe(false);
 		expect(await commentOnlyChange('a.ts', BASE, BASE)).toBe(false);

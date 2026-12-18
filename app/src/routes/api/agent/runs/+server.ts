@@ -39,7 +39,7 @@ export const POST: RequestHandler = async ({ request, url, cookies }) => {
 	if (typeof b.prompt !== 'string' || (!b.prompt.trim() && !images.length)) return json({ error: '지시(prompt)가 비었다' }, { status: 400 });
 	if (b.runId !== undefined && (typeof b.runId !== 'string' || !/^[\w-]+$/.test(b.runId)))
 		return json({ error: 'runId 값이 잘못됐다' }, { status: 400 });
-	// [WHY 2026-12-09] Code 헤더의 모델·생각·인터넷·한국어 고정(사용자 «Chat 헤더처럼 동일하게») — bin/qwen-local 환경변수로 넘긴다.
+	// [WHY 2026-12-09] Code 헤더의 모델·생각·인터넷·한국어 고정(사용자 «Chat 헤더처럼 동일하게») — bin/llm-local 환경변수로 넘긴다.
 	//   없으면 예전대로(모델 qwen4-35b-a3b · 생각 4096 · 웹 거부 · 한국어 머리말)라 옛 호출자와 행동이 같다.
 	if (b.model !== undefined && (typeof b.model !== 'string' || !/^[A-Za-z0-9_.:\-/]+$/.test(b.model)))
 		return json({ error: 'model 값이 잘못됐다' }, { status: 400 });

@@ -109,4 +109,4 @@ for _ in $(seq 30); do curl -sf -m 2 127.0.0.1:18450/health >/dev/null && break;
 curl -sf -m 5 127.0.0.1:18450/health || { echo "❌ 관문이 안 떴다(journalctl --user -u $P-vibe-gate)" >&2; exit 1; }
 echo
 REMOTE
-if curl -sf -m 3 "http://$M_gpu1_WG:18450/health" >/dev/null 2>&1; then echo "✅ 맥 → 관문 WireGuard($M_gpu1_WG:18450)"; else echo "⚠ 맥에서 WireGuard 로 안 닿는다 — qwen-local 은 ssh 터널(127.0.0.1:18451)로 붙는다(hosts/mac-wg status)"; fi
+if curl -sf -m 3 "http://$M_gpu1_WG:18450/health" >/dev/null 2>&1; then echo "✅ 맥 → 관문 WireGuard($M_gpu1_WG:18450)"; else echo "⚠ 맥에서 WireGuard 로 안 닿는다 — llm-local 은 ssh 터널(127.0.0.1:18451)로 붙는다(hosts/mac-wg status)"; fi

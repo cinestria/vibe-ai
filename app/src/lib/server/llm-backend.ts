@@ -539,7 +539,7 @@ export async function llmBase(only: LlmHostChoice = 'auto', session?: string, mo
 	return (await pickHost(only, session, model)).base
 }
 
-/** 오래 사는 작업용 — 고른 호스트를 `release()` 까지 «바쁨» 으로 센다. `host` = ssh 별칭(bin/qwen-local 의 QWEN_LOCAL_HOST).
+/** 오래 사는 작업용 — 고른 호스트를 `release()` 까지 «바쁨» 으로 센다. `host` = ssh 별칭(bin/llm-local 의 QWEN_LOCAL_HOST).
  *  맥 예비(host 'mac')는 Basalt 와 경쟁하지 않는다 ⇒ held/sticky 에 세지 않는다. */
 export async function acquireLlm(
 	only: LlmHostChoice = 'auto',

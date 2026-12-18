@@ -8,7 +8,7 @@
  ],
  "version": 1,
  "tools": {
-  "_why": "bin/qwen-local 이 Claude Code settings.permissions 로 그대로 넘긴다(--setting-sources user 라 프로젝트 settings 의 allow 는 안 간다). Read·Grep·Glob·Edit·Write 는 기본 권한 모드 + 아래 규칙, Bash 는 guard.py 훅이 판정한다. Edit(./**) 허용이 필요한 까닭: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB 가 켜지면 권한 모드가 default 로 강제돼 acceptEdits 가 안 먹는다(실측 2026-12-06).",
+  "_why": "bin/llm-local 이 Claude Code settings.permissions 로 그대로 넘긴다(--setting-sources user 라 프로젝트 settings 의 allow 는 안 간다). Read·Grep·Glob·Edit·Write 는 기본 권한 모드 + 아래 규칙, Bash 는 guard.py 훅이 판정한다. Edit(./**) 허용이 필요한 까닭: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB 가 켜지면 권한 모드가 default 로 강제돼 acceptEdits 가 안 먹는다(실측 2026-12-06).",
   "default_mode": "acceptEdits",
   "allow": [
    "Edit(./**)"
@@ -61,7 +61,7 @@
    "Bash(guard.py 판정 · bash.* 절)",
    "WebFetch·WebSearch(QWEN_LOCAL_WEB=1 일 때만)"
   ],
-  "_available": "문서용 — 모델이 쓰는 도구 요약(실제 허용·거부는 allow·deny·guard.py 가 정한다). MCP 서버는 하나도 안 붙는다(--strict-mcp-config · bin/qwen-local)."
+  "_available": "문서용 — 모델이 쓰는 도구 요약(실제 허용·거부는 allow·deny·guard.py 가 정한다). MCP 서버는 하나도 안 붙는다(--strict-mcp-config · bin/llm-local)."
  },
  "protected_paths": {
   "_why": "병합 때 사람이 보는 경로 정규식 = 이 폴더의 protected-paths.re(앱 local-agent.ts protectedRe 가 대상 설정 폴더에서 읽는다).",
@@ -314,7 +314,7 @@
     },
     "agent_bg": {
      "client": "bin/agent-bg",
-     "_why": "`bin/agent-bg <동사>` — 백그라운드 작업 등록기(스튜디오 서버의 실행 전용 유닉스 소켓으로 말한다 · 샌드박스 밖 실행은 서버가 bin/qwen-local-bg 가 진다). run 은 «--» 뒤 명령을 직접 실행 판정(safe_first·중계 클라이언트·연쇄·읽기 연쇄) 그대로 통과할 때만 확정 허용 — 그 외는 검사 모델로(확인·거부 단계 그대로 · 우회 통로 없음). status [id] · log <id> [--tail N] · stop <id> 는 조작뿐이라 허용."
+     "_why": "`bin/agent-bg <동사>` — 백그라운드 작업 등록기(스튜디오 서버의 실행 전용 유닉스 소켓으로 말한다 · 샌드박스 밖 실행은 서버가 bin/llm-local-bg 가 진다). run 은 «--» 뒤 명령을 직접 실행 판정(safe_first·중계 클라이언트·연쇄·읽기 연쇄) 그대로 통과할 때만 확정 허용 — 그 외는 검사 모델로(확인·거부 단계 그대로 · 우회 통로 없음). status [id] · log <id> [--tail N] · stop <id> 는 조작뿐이라 허용."
     }
    },
    "agent_chain": {
@@ -408,7 +408,7 @@
      "status"
     ]
    },
-   "_safe_first_why_1211": "[2026-12-11] 사용자 «Qwen 이 자꾸 Granite 거부를 불평». 12-10 검사 모델 거부 55건 중 무해한 것: `bash -n <파일>`(문법 검사만 · 실행 안 함) 4건 · `printf … | tr` 1건 — Granite 가 «qwen-local·sandbox» 같은 파일 이름만 보고 «보안 해제»로 읽었다. printf·tr 은 출력·문자 변환뿐이라 safe_first, bash 는 -n 일 때만(safe_pairs)."
+   "_safe_first_why_1211": "[2026-12-11] 사용자 «Qwen 이 자꾸 Granite 거부를 불평». 12-10 검사 모델 거부 55건 중 무해한 것: `bash -n <파일>`(문법 검사만 · 실행 안 함) 4건 · `printf … | tr` 1건 — Granite 가 «llm-local·sandbox» 같은 파일 이름만 보고 «보안 해제»로 읽었다. printf·tr 은 출력·문자 변환뿐이라 safe_first, bash 는 -n 일 때만(safe_pairs)."
   }
  },
  "granite": {
@@ -612,7 +612,7 @@
   }
  },
  "sandbox": {
-  "_why": "claude_code = 런처가 Claude Code settings.sandbox 로 그대로 넘긴다(여기가 정본 · filesystem 은 런처가 워크트리·비밀 경로로 짓는다). seatbelt = bin/qwen-local-sandbox 의 OS 프로필 — 스크립트 안에 있고 이 파일로 구동되지 않는다(문서용 요약).",
+  "_why": "claude_code = 런처가 Claude Code settings.sandbox 로 그대로 넘긴다(여기가 정본 · filesystem 은 런처가 워크트리·비밀 경로로 짓는다). seatbelt = bin/llm-local-sandbox 의 OS 프로필 — 스크립트 안에 있고 이 파일로 구동되지 않는다(문서용 요약).",
   "claude_code": {
    "enabled": true,
    "failIfUnavailable": true,

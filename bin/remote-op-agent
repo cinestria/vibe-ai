@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 로컬 모델용 원격(gpu2·gpu1) 작업 — bin/qwen-local 이 띄운 중계(relay/remote-op-broker.mjs)에 «정해진 동사»를 보낸다. ssh 는 못 쓴다.
+# 로컬 모델용 원격(gpu2·gpu1) 작업 — bin/llm-local 이 띄운 중계(relay/remote-op-broker.mjs)에 «정해진 동사»를 보낸다. ssh 는 못 쓴다.
 # 사용: bin/remote-op-agent <동사> [인자…]
 #   동사 목록·인자 모양 = 대상 설정 relays.remote_op.core 모듈(대상마다 다르다 · 모델 머리말에 실린다). 흔한 모양:
 #   jobs [host] · log <host> <tag|sync> · result <tag> [host] · wait <host> <id> [최대 초] · submit <host> <tag> [인자…] · cancel <host> <id>
@@ -7,7 +7,7 @@
 #   datasync <host|all> <데이터 폴더> (새 폴더 또는 datasync 가 만든 폴더만) · scratch <host> '<명령>' (쓰기 = 전용 작업 폴더만 · 커널이 가둔다) — 대상이 켰을 때만.
 # 거부(규칙에 안 맞음)는 stderr + exit 2, 원격 명령이 실패하면 출력 끝에 [exit N] 과 exit 1. 사람은 이 스크립트가 아니라 ssh 를 쓴다.
 set -euo pipefail
-[ -n "${QWEN_LOCAL_REMOTE:-}" ] && [ -n "${QWEN_LOCAL_REMOTE_SOCK:-}" ] || { echo "🔴 원격 중계가 없다 — qwen-local 안에서만 쓴다 (사람은 ssh)" >&2; exit 2; }
+[ -n "${QWEN_LOCAL_REMOTE:-}" ] && [ -n "${QWEN_LOCAL_REMOTE_SOCK:-}" ] || { echo "🔴 원격 중계가 없다 — llm-local 안에서만 쓴다 (사람은 ssh)" >&2; exit 2; }
 [ $# -ge 1 ] || { sed -n '4,7p' "$0" >&2; exit 2; }
 code=0
 # [WHY 2026-12-12] datasync 는 rsync 를 기다린다(중계 상한 25분 × 호스트 수) — 그 동사만 한 시간. scratch 는 300초 + 여유.

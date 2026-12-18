@@ -3,6 +3,6 @@
  "version": 1,
  "merge": {
   "_why": "이 정규식에 걸리는 파일(실행기·검사기·중계·정책·실행 관리)을 바꾼 실행은 병합이 막히고, 사람이 «울타리 검토 완료»를 그 커밋(head)에 찍어야 열린다(head 가 바뀌면 다시 막힘).",
-  "control_plane_re": "^(\\.claude/|\\.local_llm/|\\.githooks/|bin/qwen-local|bin/agent-bg|bin/lib/qwen-relays|bin/mac-|bin/db-ro|bin/db-local|bin/remote-op|scripts/src/remote-op|scripts/src/lib/remote-op|scripts/src/lib/local-llm-policy|scripts/src/db-ro|scripts/src/pty-bridge|apps/web/src/lib/server/local-agent|apps/web/src/routes/(api/)?agent/)"
+  "control_plane_re": "^(\\.claude/|\\.local_llm/|\\.githooks/|bin/llm-local|bin/agent-bg|bin/lib/llm-relays|bin/mac-|bin/db-ro|bin/db-local|bin/remote-op|scripts/src/remote-op|scripts/src/lib/remote-op|scripts/src/lib/local-llm-policy|scripts/src/db-ro|scripts/src/pty-bridge|apps/web/src/lib/server/local-agent|apps/web/src/routes/(api/)?agent/)"
  }
 }

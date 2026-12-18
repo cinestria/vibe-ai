@@ -2,7 +2,7 @@
 //   를 한도로 나눈 % 와 색 판정. 한도 출처 = 헤더 모델 셀렉트 라벨(«128K 컨텍스트»)이 읽는 Basalt 모델 목록(/api/llm/status 의 models[].ctx),
 //   못 찾으면 131072. 계산·판정은 순수 함수(vitest agent-ctx.test.ts) — 헤더 게이지와 사이드바 목록이 같이 쓴다.
 export const DEFAULT_CTX_LIMIT = 131072;
-/** 맥 예비 문맥 한도 — hosts/mac-llm(oMLX) 쪽 압축 창 65536(짝 = bin/qwen-local 의 CTX_WIN). */
+/** 맥 예비 문맥 한도 — hosts/mac-llm(oMLX) 쪽 압축 창 65536(짝 = bin/llm-local 의 CTX_WIN). */
 export const MAC_CTX_LIMIT = 65536;
 
 /** 이 실행의 모델 한도 — 모델 목록에서 이름을 찾고, 없으면 저장된 모델, 그것도 못 찾으면 128K 기본값.

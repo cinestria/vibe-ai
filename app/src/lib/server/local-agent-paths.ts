@@ -9,7 +9,7 @@ import { targetDataDir } from './target';
  *   └─ tmp/         TMPDIR(이 실행 전용)
  * 🔴 [WHY 2026-12-11] 백그라운드 작업 로그·종료 코드(bg)는 실행 폴더 «밖» runs/<id>.bg/ 에 둔다(새·옛 실행 같음). 실행 폴더는 모델의
  *   쓰기 범위다 — 그 안에 두면 모델이 <job>.exit·<job>.log 자리에 심볼릭 링크를 놓고, 샌드박스 밖에서 그 파일을 쓰는 실행기
- *   (bin/qwen-local-bg 의 `echo $code > $QWEN_BG_EXIT`)·읽는 서버(tailLines → log 동사·이어 감 지시)가 링크를 따라가
+ *   (bin/llm-local-bg 의 `echo $code > $QWEN_BG_EXIT`)·읽는 서버(tailLines → log 동사·이어 감 지시)가 링크를 따라가
  *   맥 홈의 아무 파일이나 덮어쓰고(~/.zshrc) 읽기 거부 파일(~/.ssh)을 모델에게 돌려준다(12-11 검토에서 발견 · 실제 사고는 없음).
  * 옛 실행(root 없음 — 이 바뀌기 전에 떠서 도는 실행) = 지금 경로 그대로(wt/<id> 작업 폴더 · tmp 없음) —
  *   옛 실행이 계속 돌아야 하므로(runPaths 가 meta.wt 을 그대로 쓴다).
@@ -17,7 +17,7 @@ import { targetDataDir } from './target';
  *   유닉스 소켓(/private/tmp/ql-… 짧은 경로 그대로 — macOS 소켓 경로 104자 한도).
  *
  * 순수 모듈(파일 손대기 없음) — 시험: local-agent-paths.test.ts. 소비자: local-agent.ts · local-agent-bg.ts.
- * 셸 쪽 같은 해석 = bin/qwen-local-sandbox·bin/qwen-local-bg(경로 검사가 새· 옛 둘 다 받음).
+ * 셸 쪽 같은 해석 = bin/llm-local-sandbox·bin/llm-local-bg(경로 검사가 새· 옛 둘 다 받음).
  */
 
 /** 실행 데이터 루트 — local-agent.ts 와 함께 쓴다(runs/ · archive/ · sandbox/ · 옛 wt/).

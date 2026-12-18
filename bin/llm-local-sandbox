@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# llm-local-sandbox — llm-local 워크트리 하나에 갇힌 Seatbelt 샌드박스에서 명령을 돌린다(확인 명령 · 스튜디오 터미널 공용).
+#
+# [WHY 2026-12-07] 사용자 「확인 명령은 터미널 명령인데, 클로드처럼 오른쪽에 터미널 창을」 — 스튜디오 /agent 에 사람이 쓰는 셸을 붙이면서
+#   그 셸이 확인 명령과 **같은 울타리**에 있어야 했다: 터미널에서 돌려 본 명령을 그대로 «확인 명령으로 고정»하므로, 둘의 환경이
+#   다르면 «터미널에선 됐는데 확인은 실패»가 생긴다. 프로필을 두 곳에 두면 한쪽만 풀리는 날이 오므로 여기 한 곳으로 뺐다
+#   (bin/llm-local-check 가 이것을 부른다).
+# 🔒 네트워크 기본 = localhost 만(+모든 유닉스 소켓) · 쓰기 = 워크트리·임시·빌드 캐시 · 비밀 경로(~/.ssh·~/.aws·.env·key/ …) 읽기 거부 · 환경은 비우고 다시 짓는다.
+#   `--net sockets-only --socket <경로>…` = 좁은 모드(백그라운드 작업): 네트워크 전부 거부 + 그 목록의 유닉스 소켓만.
+# [WHY 2026-12-10] 모델이 쓴 명령이 사람 승인 없이 오래 도는 일(백그라운드 작업)에 기본 모드를 열면 스튜디오 API(:5173)·로컬 PG(:54322)·
+#   Basalt 중계(:18441~)에 닿는다 = 그 턴의 울타리(allowUnixSockets 목록)보다 넓다 ⇒ 그 일에는 중계 소켓 목록만 준다.
+#   쓰기·읽기 거부 경로는 모드가 달라도 같다(한 곳 — 이 스크립트).
+#
+# 쓰기: bin/llm-local-sandbox [--env K=V]... [--net default|sockets-only --socket <경로>…] <워크트리> -- <명령> [인자...]
+#   워크트리는 llm-local 실행 폴더 아래여야 한다(아니면 exit 2) — «실행마다 폴더 하나»(2026-12-10): 새 실행
+#   sandbox/<id>/<대상 이름>(쓰기 범위 = 실행 폴더 <id> 전체: <대상 이름>·tmp — bg 로그는 runs/<id>.bg 라 밖) · 옛 실행 wt/<id>(쓰기 = 워크트리 그대로).
+#   명령은 그 워크트리에서 exec 된다.
+#   --env 는 비운 환경에 더할 값(LOCAL_PG_URL · TERM · HISTFILE …). 비밀값을 넘기는 통로로 쓰지 말 것.
+#   --socket 은 sockets-only 모드에서만(소켓 목록이 곧 네트워크 허용 목록 — 0개면 네트워크 완전 거부도 된다).
+set -uo pipefail
+# [WHY 2026-12-11] vibe-ai — 데이터 폴더(QBASE)·대상 저장소(비밀 파일 읽기 거부)·작업 폴더 이름은 bin/lib/target.sh 가 정한다.
+source "$(dirname "$0")/lib/target.sh"
+EXTRA=(); NET="default"; SOCKS=()
+while :; do
+  case "${1:-}" in
+    --env)
+      [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "❌ --env 는 K=V 꼴이어야 한다: ${2:-}" >&2; exit 2; }
+      EXTRA+=("$2"); shift 2 ;;
+    --socket)
+      [[ "${2:-}" == /* ]] || { echo "❌ --socket 은 절대경로여야 한다: ${2:-}" >&2; exit 2; }
+      SOCKS+=("$2"); shift 2 ;;
+    --net)
+      case "${2:-}" in
+        default | sockets-only) NET="$2"; shift 2 ;;
+        *) echo "❌ --net 은 default | sockets-only: ${2:-}" >&2; exit 2 ;;
+      esac ;;
+    *) break ;;
+  esac
+done
+if [ "$NET" != sockets-only ] && [ ${#SOCKS[@]} -gt 0 ]; then
+  echo "❌ --socket 은 --net sockets-only 일 때만 쓸 수 있다" >&2; exit 2
+fi
+# 네트워크 규칙 — 기본 = localhost TCP(+bind) + 모든 유닉스 소켓 · sockets-only = 전부 거부 + 그 소켓만( 쓰기·읽기 규칙은 모드와 상관없이 아래 하나).
+NET_RULES='(deny network*)
+(allow network* (remote ip "localhost:*") (remote unix-socket))
+(allow network-bind (local ip "localhost:*"))'
+if [ "$NET" = sockets-only ]; then
+  NET_RULES='(deny network*)
+(allow system-socket (socket-domain AF_UNIX))'
+  for s in ${SOCKS[@]+"${SOCKS[@]}"}; do NET_RULES+="
+(allow network-outbound (remote unix-socket (subpath \"$s\")))"; done
+fi
+WT="${1:?워크트리 경로를 주시오}"; shift
+[ "${1:-}" = "--" ] || { echo "❌ 쓰기: bin/llm-local-sandbox [--env K=V]... <워크트리> -- <명령>" >&2; exit 2; }
+shift; [ $# -gt 0 ] || { echo "❌ 명령이 없다" >&2; exit 2; }
+WT="$(cd "$WT" 2>/dev/null && pwd -P)" || { echo "❌ 워크트리가 없다" >&2; exit 2; }
+# [WHY 2026-12-10] «실행마다 폴더 하나» — 두 레이아웃을 받는다: 새 실행 sandbox/<id>/<대상 이름>(VA_WT_NAME) → 쓰기 범위 = 실행 폴더 <id> 전체 ·
+#   옛 실행 wt/<id> → 쓰기 범위 = 워크트리 그대로(도는 중 실행 보존). RUNROOT 밖은 쓰기 거부다(예전과 같은 결).
+RUNROOT=""
+SB="$(cd "$QBASE/sandbox" 2>/dev/null && pwd -P)"
+OLD="$(cd "$QBASE/wt" 2>/dev/null && pwd -P)"
+if [ -n "$SB" ]; then
+  case "$WT" in "$SB"/*/"$VA_WT_NAME") RUNROOT="${WT%/*}" ;; esac
+fi
+if [ -z "$RUNROOT" ] && [ -n "$OLD" ]; then
+  case "$WT" in "$OLD"/*) RUNROOT="$WT" ;; esac
+fi
+[ -n "$RUNROOT" ] || { echo "❌ llm-local 실행 워크트리($QBASE/sandbox/<id>/$VA_WT_NAME 또는 $QBASE/wt/<id>)가 아니다: $WT" >&2; exit 2; }
+H="$HOME"; T="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+HOME_EXTRA=""  # 대상 설정 secrets.home_extra(예 .config/<잡 스케줄러> — 홈 아래 비밀 폴더)
+IFS=':' read -r -a _hx <<<"$VA_HOME_SECRETS"; for d in ${_hx[@]+"${_hx[@]}"}; do HOME_EXTRA+=" (subpath \"$H/$d\")"; done
+# [WHY 2026-12-11] 샌드박스 밖 런처의 임시 파일(샌드박스 프로필·설정·중계 출력)은 모델이 쓸 수 없는 곳에 둔다 — TMPDIR 은
+#   모델 쓰기 범위(실행 폴더 tmp/ · /private/var/folders)라, 런처가 만든 뒤 sandbox-exec·claude 가 읽기 전에 바꿔치기하면
+#   샌드박스 규칙 자체를 모델이 정한다. qwen-local/.priv(0700)는 어느 샌드박스의 쓰기 범위에도 없다(실행 폴더·워크트리 밖).
+PRIV="$QBASE/.priv"; mkdir -p -m 700 "$PRIV"
+prof="$(mktemp "$PRIV/qwen-sb.XXXXXX")"
+cat >"$prof" <<SB
+(version 1)
+(allow default)
+$NET_RULES
+(deny file-write*)
+(allow file-write* (subpath "$RUNROOT") (subpath "$T") (subpath "/private/tmp") (subpath "/private/var/folders")
+  (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx")
+  (subpath "$H/.cargo/registry") (subpath "$H/.cargo/git") (literal "$H/.cargo/.package-cache") (subpath "$H/.bun/install/cache")
+  (subpath "$H/.npm/_cacache") (subpath "$H/Library/Caches"))
+(deny file-read* (subpath "$H/.ssh") (subpath "$H/.aws") (subpath "$H/.config/gh") (literal "$H/.pgpass") (literal "$H/.netrc")
+  (literal "$H/.claude.json") (subpath "$H/.claude/.credentials.json") (subpath "$H/.docker")$HOME_EXTRA
+  (literal "$VIBE_AI_TARGET/.env") (subpath "$VIBE_AI_TARGET/key") (regex #"/\.env(\..*)?$"))
+SB
+# 프로필은 sandbox-exec 가 읽은 뒤 필요 없다 — exec 로 넘기므로 trap 대신 5초 뒤 지운다.
+( sleep 5; rm -f "$prof" ) >/dev/null 2>&1 &
+cd "$WT" || exit 2
+exec env -i HOME="$H" USER="$USER" LANG="${LANG:-en_US.UTF-8}" TMPDIR="$T" \
+  PATH="$H/.cargo/bin:$H/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  ${EXTRA[@]+"${EXTRA[@]}"} /usr/bin/sandbox-exec -f "$prof" "$@"

@@ -56,7 +56,7 @@ elif sys.argv[1:] == ["prompt"]:
         print(fill(relays["remote_op"]["bg_example"]))
     if e("QWEN_LOCAL_PG") and (c.get("run_db") or {}).get("prompt"):
         print(fill(c["run_db"]["prompt"]))
-elif sys.argv[1:] == ["studio"]:  # 작업 규칙에 덧붙일 대상 전용 줄(prompt.studio) — bin/qwen-local-task · 앱 STUDIO_PROMPT 와 같은 출처
+elif sys.argv[1:] == ["studio"]:  # 작업 규칙에 덧붙일 대상 전용 줄(prompt.studio) — bin/llm-local-task · 앱 STUDIO_PROMPT 와 같은 출처
     for line in (c.get("prompt") or {}).get("studio", []):
         print(fill(line))
 else:

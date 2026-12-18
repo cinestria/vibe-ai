@@ -9,7 +9,7 @@ import { targetEnv, toolHome } from './target';
  * 로컬 에이전트 터미널 — 실행 하나의 워크트리에서 사람이 쓰는 대화형 셸(스튜디오 /agent 오른쪽 패널).
  *
  * [WHY 2026-12-07] 사용자 「확인 명령은 터미널 명령인데, 클로드처럼 오른쪽에 터미널 창을」 — 사람이 그 워크트리를 직접 보고 시험하는 셸.
- *   셸도 `bin/qwen-local-sandbox`(병합 전 자동 검사와 같은 Seatbelt 프로필 · 비운 환경 · 런 전용 시험 DB 주소)에서 돈다 —
+ *   셸도 `bin/llm-local-sandbox`(병합 전 자동 검사와 같은 Seatbelt 프로필 · 비운 환경 · 런 전용 시험 DB 주소)에서 돈다 —
  *   셸에서 통과한 것이 검사에서 다르게 돌지 않게. (병합 다이얼로그의 «터미널 마지막 명령» 가져오기는 2026-12-09 자동 검사로 바뀌며 지웠다.)
  * 🔑 pty = `bin/lib/pty-bridge.py`(표준 라이브러리) — node-pty 는 네이티브 빌드라 dev 서버의 런타임 판에 묶인다.
  *   fd 0 입력 · fd 1 출력 · fd 3 크기 줄. 출력은 바이트 그대로 base64 로 흘린다(UTF-8 이 덩어리 경계에서 잘려도 화면 쪽 xterm 이 잇는다).
@@ -65,7 +65,7 @@ export function termStart(id: string, cols: number, rows: number) {
 		String(clamp(rows, 2, 500)),
 		String(clamp(cols, 10, 1000)),
 		'--',
-		path.join(repo, 'bin/qwen-local-sandbox'),
+		path.join(repo, 'bin/llm-local-sandbox'),
 		...env.flatMap((e) => ['--env', e]),
 		r.wt,
 		'--',

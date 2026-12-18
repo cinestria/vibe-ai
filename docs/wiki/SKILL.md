@@ -10,7 +10,7 @@
 
 ## 세션에 보이는 것
 
-🔴 범위 = `bin/qwen-local` 이 띄운 세션(`--setting-sources user` + `--plugin-dir <기동마다 만드는 임시 플러그인>` — 대상 저장소 `.claude/skills` 를 가리킨다)이 실제로 본다.
+🔴 범위 = `bin/llm-local` 이 띄운 세션(`--setting-sources user` + `--plugin-dir <기동마다 만드는 임시 플러그인>` — 대상 저장소 `.claude/skills` 를 가리킨다)이 실제로 본다.
 
 | 무엇 | 보이는가 | 비고 |
 | :--- | :--- | :--- |
@@ -44,7 +44,7 @@
 
 | 무엇이 바뀌면 | 어느 절을 고치나 |
 | :--- | :--- |
-| 세션 스킬 목록 · 기동 플래그 | «세션에 보이는 것» — `bin/qwen-local` 기동 줄 + 세션 시스템 프롬프트 |
+| 세션 스킬 목록 · 기동 플래그 | «세션에 보이는 것» — `bin/llm-local` 기동 줄 + 세션 시스템 프롬프트 |
 | 새 시험 | «시험 결과» 행 — 미시험 → 결과 |
 
-정본 코드 경로: `bin/qwen-local` · `.claude/skills/` · `bin/qwen-local` 의 PLUGIN 절 · `app/src/lib/server/local-agent*.ts`
+정본 코드 경로: `bin/llm-local` · `.claude/skills/` · `bin/llm-local` 의 PLUGIN 절 · `app/src/lib/server/local-agent*.ts`

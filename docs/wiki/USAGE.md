@@ -18,7 +18,7 @@
 | 작업 공간 | 실행마다 실행 폴더 `sandbox/<id>/` — 안에 작업 워크트리 `<대상 이름>/`(`local/<id>` · origin/main 에서 갈라짐)·`tmp/`(OPERATIONS «실행 폴더 구조» · 옛 실행은 `wt/<id>` 그대로) + node_modules APFS 클론 + 런 시험 DB |
 | 작업 호스트 | 헤더 셀렉트 — 자동 = 배분(OPERATIONS) · 지정(gpu1 · gpu2 — 화면에는 `machine.json` 의 실제 이름) = 그 호스트만(못 쓰면 다른 호스트로 넘기지 않음). 맥 예비(`QWEN_LOCAL_HOST=mac`)는 **CLI 전용** — 화면 셀렉트에 없다 |
 | 모델 | 헤더 셀렉트(Chat 과 같은 목록 · `/api/llm/status` models) — Qwen4(Basalt · 어느 호스트든) · 미스트랄 5 나노(gpu2 전용 · 머신 설정에 있을 때만). 나노를 고르면 작업 호스트의 다른 머신 · 맥은 막히고, 고른 호스트가 안 되면 자동으로 돌아간다. 꺼져 있으면 첫 지시가 띄운다(약 2분 · OPERATIONS «gpu2 미스트랄 5 나노») |
-| 생각 수준 | 헤더 셀렉트(Chat 과 같은 값) — Claude Code `--effort` 로 넘긴다(`bin/qwen-local` `QWEN_LOCAL_THINK`): 끔 · low → low · medium → medium · high → high. Claude Code 에는 «생각 끔»이 없어 끔도 low 다. Qwen4(Basalt)는 medium 을 high 로 받는다. 나노는 medium 이 없어 medium 도 low. 기본 = Qwen high · 나노 low — 모델을 바꿀 때 생각 수준이 앞 모델의 기본값 그대로면 새 모델의 기본값으로 따라간다(사람이 고른 다른 값은 그대로) |
+| 생각 수준 | 헤더 셀렉트(Chat 과 같은 값) — Claude Code `--effort` 로 넘긴다(`bin/llm-local` `QWEN_LOCAL_THINK`): 끔 · low → low · medium → medium · high → high. Claude Code 에는 «생각 끔»이 없어 끔도 low 다. Qwen4(Basalt)는 medium 을 high 로 받는다. 나노는 medium 이 없어 medium 도 low. 기본 = Qwen high · 나노 low — 모델을 바꿀 때 생각 수준이 앞 모델의 기본값 그대로면 새 모델의 기본값으로 따라간다(사람이 고른 다른 값은 그대로) |
 | 실제 호스트 표시 | 호스트 셀렉트 옆 «→ 호스트» = 이 실행의 마지막 턴이 실제로 돈 머신(서버 로그 «LLM 호스트») |
 | 이어서 지시 | 같은 워크트리 · 같은 대화(`--resume`) |
 | 입력창 | Chat 과 같은 둥근 카드 — 글칸(약 10줄까지 늘어남 · «/» 스킬 목록) · 아래 줄 왼쪽 «＋»(그림 첨부 · 붙여넣기 · 끌어다 놓기도 됨) · 연속 실행 · 오른쪽 동그란 ↑(시작 · 이어서 지시 · 일하는 중이면 대기열에 넣기). Enter = 보내기 · ⌘(Ctrl)+Enter · Shift+Enter = 줄바꿈 |
@@ -26,7 +26,7 @@
 | 대기열 | 호스트가 바쁘면 큐에서 순서를 탄다 — 연속 실행은 큐가 빌 때만 다음 사이클로 이어 간다 |
 | 예약 작업 | 사이드바 세 번째 탭 «예약 N» — 정해진 때에 그 지시로 **새 작업**을 하나 띄운다(아래 «예약 작업» 절) · 예약이 띄운 실행은 **사람이 이어서 지시한 뒤에만** 작업 탭에 오른다(행에 «⏰») — 그 전에는 예약 상세의 «기록»에서 연다 |
 | 백그라운드 작업 | 오래 기다리는 일(원격 잡 완료 대기·긴 빌드)은 모델이 `bin/agent-bg run --label <이름> -- <명령>`으로 걸어 두고 턴을 끝낸다 — 끝나면 «[백그라운드 작업 완료] …» 지시(출력 끝 60줄)로 **같은 세션**이 이어서 진행한다. 헤더 «🌙 백그라운드 N» 배지 → 패널(상태·경과·출력 꼬리·중지) |
-| 병합 | 연속 실행 + 대상 설정 `auto_merge` 면 사이클마다 자동(SAFETY «병합 관문») · 그 밖은 「main 에 병합 · 푸시」 = 사람 버튼 → 자동 검사 다이얼로그(`bin/qwen-local-check`) → 통과하면 임시 워크트리에서 병합해 `HEAD:main` 푸시 · 보호 경로는 경고(SAFETY) |
+| 병합 | 연속 실행 + 대상 설정 `auto_merge` 면 사이클마다 자동(SAFETY «병합 관문») · 그 밖은 「main 에 병합 · 푸시」 = 사람 버튼 → 자동 검사 다이얼로그(`bin/llm-local-check`) → 통과하면 임시 워크트리에서 병합해 `HEAD:main` 푸시 · 보호 경로는 경고(SAFETY) |
 | 수정 요청 | 검사 실패 다이얼로그의 주 버튼 — 같은 실행에 수정 지시를 이어서 보낸다 |
 | 정리 · 보관 | 사이드바 «🧹 정리» 다이얼로그 — 「main 에 없는 것이 하나도 없다」를 기준으로 워크트리(새 실행은 실행 폴더 root 통째) · 로컬·원격 브랜치 · 시험 DB 를 지우고 목록에서 내린다(main 에 없는 커밋이나 커밋 안 된 변경이 있는 실행은 사유와 함께 회색). 기록은 `runs/archive/` 로 옮겨 **보관 기록은 보존**된다(docker 가 멈춰도 기록은 보존) |
 | 미병합 표시 | 목록의 «⚠ 미병합 N» = 이 실행 브랜치에서 main 에 없는 커밋 수. 턴 끝에 재고, 쉬는 실행은 목록을 읽을 때 30초에 한 번 다시 잰다 — 터미널에서 병합해도 저절로 사라진다 |
@@ -168,24 +168,24 @@ API = `/api/agent/chat-schedules`(GET 목록 + 답하는 중 `running` · POST) 
 | 연속 실행 | 턴이 끝났을 때 돌고 있는 백그라운드 작업이 있으면 다음 사이클로 넘어가지 않는다(`shouldAutoNext`) — 작업 완료 지시가 이어 간다 |
 | 검사 훅 | `run --label <이름> -- <명령>`의 «--» 뒤 명령은 «직접 실행할 때와 똑같이» 판정된다 — deny 정규식은 명령 전체에 탄다 · 확정 허용 목록을 통과하는 내부 명령만 «백그라운드 작업» 단계로 허용 · 그 외는 예전 길(검사 모델 → 확인 카드) |
 | 원격 잡 대기 | `run --label wait-<id> -- <remote-op-agent> wait <host> <id> [최대 초]` — 중계 동사 하나라 확정 허용으로 간다. «--» 뒤를 `bash -c` 반복문(until … sleep)으로 짜면 확정 허용 밖이라 확인 카드로 넘어가고, 무인 실행은 승인 대기 끝에 거부된다 |
-| Bash 시간 한도 | Qwen 실행의 Bash 도구 기본 한도 = 10분(`bin/qwen-local` 의 `BASH_DEFAULT_TIMEOUT_MS` · Claude Code 기본은 2분) — 한도일 뿐이라 빨리 끝난 명령은 바로 돌아온다 |
-| 실행기 | 서버가 `bin/qwen-local-bg`를 프로세스 그룹째(detached)로 띄운다 — 중계 3종(DB 읽기·원격 작업·시험 DB)의 기동부는 `bin/lib/qwen-relays.sh` 한 곳(`bin/qwen-local`과 공용), 작업이 끝나면 같이 내린다. 종료 코드는 자식 exit 이벤트 + exit 파일(서버 재시작 뒤 고아 작업의 결과를 이어 읽는 안전판) |
+| Bash 시간 한도 | Qwen 실행의 Bash 도구 기본 한도 = 10분(`bin/llm-local` 의 `BASH_DEFAULT_TIMEOUT_MS` · Claude Code 기본은 2분) — 한도일 뿐이라 빨리 끝난 명령은 바로 돌아온다 |
+| 실행기 | 서버가 `bin/llm-local-bg`를 프로세스 그룹째(detached)로 띄운다 — 중계 3종(DB 읽기·원격 작업·시험 DB)의 기동부는 `bin/lib/llm-relays.sh` 한 곳(`bin/llm-local`과 공용), 작업이 끝나면 같이 내린다. 종료 코드는 자식 exit 이벤트 + exit 파일(서버 재시작 뒤 고아 작업의 결과를 이어 읽는 안전판) |
 | 서버 재시작 | pid 가 죽어 있으면 lost · exit 파일이 있으면 그 결과로 이어 간다. 실행 전용 소켓은 다음 턴에 다시 열린다 |
-| 터미널 qwen-local | 백그라운드 서버가 없다(웹 앱 /agent 실행 전용) — `bin/agent-bg`는 «서버가 없다»고 알린다 |
+| 터미널 llm-local | 백그라운드 서버가 없다(웹 앱 /agent 실행 전용) — `bin/agent-bg`는 «서버가 없다»고 알린다 |
 
 ## 터미널 CLI
 
 ```
-bin/qwen-local                     # 대화형 — 기본 gpu1
-QWEN_LOCAL_HOST=gpu2 bin/qwen-local
-QWEN_LOCAL_HOST=mac bin/qwen-local  # 맥 예비 호스트(hosts/mac-llm 이 떠 있어야 한다)
-bin/qwen-local-task "<지시>"                     # 새 워크트리 + 끝나면 자동 검사
-bin/qwen-local-task --check "<확인 명령>" --retries 2 "<지시>"
-bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 대화
+bin/llm-local                     # 대화형 — 기본 gpu1
+QWEN_LOCAL_HOST=gpu2 bin/llm-local
+QWEN_LOCAL_HOST=mac bin/llm-local  # 맥 예비 호스트(hosts/mac-llm 이 떠 있어야 한다)
+bin/llm-local-task "<지시>"                     # 새 워크트리 + 끝나면 자동 검사
+bin/llm-local-task --check "<확인 명령>" --retries 2 "<지시>"
+bin/llm-local-task --resume <id>               # 같은 워크트리 · 같은 대화
 ```
 
-`bin/qwen-local-task` 는 origin/main 에서 새 워크트리(`local/<id>`, 저장소 밖)를 만들고, 모델이 끝내면
-스크립트가 직접 `bin/qwen-local-check` 를 돌린다(Seatbelt · 시험 0개 = 실패) — 실패하면 출력 꼬리를
+`bin/llm-local-task` 는 origin/main 에서 새 워크트리(`local/<id>`, 저장소 밖)를 만들고, 모델이 끝내면
+스크립트가 직접 `bin/llm-local-check` 를 돌린다(Seatbelt · 시험 0개 = 실패) — 실패하면 출력 꼬리를
 들고 모델에게 되돌린다.
 
 | env | 기본 | 하는 일 |
@@ -196,7 +196,7 @@ bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 
 | `QWEN_LOCAL_WEB` | off | =1 이면 WebFetch · WebSearch 허용 |
 | `QWEN_LOCAL_KOREAN` | 한국어 켬 | =0 이면 한국어 머리말 생략 |
 | `QWEN_LOCAL_NO_DB` · `QWEN_LOCAL_NO_REMOTE` | 중계 켬 | =1 이면 각 중계 소켓 끔 |
-| `QWEN_LOCAL_PG_DB` | — | 런 전용 시험 DB 이름(`bin/qwen-local-task` 가 준다) |
+| `QWEN_LOCAL_PG_DB` | — | 런 전용 시험 DB 이름(`bin/llm-local-task` 가 준다) |
 | `QWEN_LOCAL_WORKDIR` | 이 저장소 | 이 저장소의 워크트리여야 한다 |
 | `QWEN_LOCAL_GIT_COMMIT` | off | =1 이면 경로를 지정한 `git add` · `commit` 허용 — push · amend 는 계속 거부 |
 | `QWEN_LOCAL_APPEND` | — | 시스템 프롬프트에 덧붙일 지시(실행 데몬이 씀) |
@@ -211,10 +211,10 @@ bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 
 | `/agent` 화면 · 버튼 · 다이얼로그 | Code 탭 표 — `app/src/lib/server/local-agent*.ts` · `app/src/routes/agent/+page.svelte` |
 | `/video` 화면 · 영상 잡 | Video 탭 표 — `app/src/routes/video/` · `app/src/routes/api/video/` · `#lib/server/video-backend.ts` · `hosts/image/qwen-image-server.py` 의 `/video/*` |
 | `/llm` 화면 | Chat 탭 표 — `app/src/routes/llm/+page.svelte` · `app/src/lib/components/Chat*.svelte` · `app/src/lib/llm-*.ts` |
-| 런처 env · CLI 동작 | 터미널 CLI 절 — `bin/qwen-local` · `bin/qwen-local-task` 머리말 |
+| 런처 env · CLI 동작 | 터미널 CLI 절 — `bin/llm-local` · `bin/llm-local-task` 머리말 |
 | 연속 실행 규칙 | 웹 앱 표 연속 실행 행 — `local-agent-auto.ts` |
 | 예약 작업 | 예약 작업 절 — `app/src/lib/agent-schedule.ts` · `local-agent-schedule.ts` · `AgentScheduleView.svelte` · `AgentScheduleDialog.svelte` · Chat 예약 `llm-schedule.ts` |
-| 백그라운드 작업 | 백그라운드 작업 절 — `bin/agent-bg` · `bin/qwen-local-bg` · `local-agent-bg.ts` |
+| 백그라운드 작업 | 백그라운드 작업 절 — `bin/agent-bg` · `bin/llm-local-bg` · `local-agent-bg.ts` |
 
-정본 코드 경로: `bin/qwen-local` · `bin/qwen-local-task` · `bin/agent-bg` · `bin/qwen-local-bg` ·
+정본 코드 경로: `bin/llm-local` · `bin/llm-local-task` · `bin/agent-bg` · `bin/llm-local-bg` ·
 `app/src/lib/server/local-agent*.ts` · `app/src/routes/agent/+page.svelte`

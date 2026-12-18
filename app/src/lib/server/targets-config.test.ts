@@ -41,8 +41,8 @@ describe('예시 대상 — vibe-ai 자기 수정', () => {
 	it('울타리 — 실행기·검사기·중계·모델 서버·정책·실행 관리·데몬·호스트 고르기·의존성은 사람 검토', () => {
 		const fence = [
 			'CLAUDE.md',
-			'bin/qwen-local',
-			'bin/qwen-local-sandbox',
+			'bin/llm-local',
+			'bin/llm-local-sandbox',
 			'bin/vibe-ai-agentd',
 			'gate/vibe-gate.mjs',
 			'guard/guard.py',

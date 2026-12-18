@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// 로컬 모델(bin/qwen-local)용 원격 작업 중계 — 샌드박스 «밖»에서 돈다. 모델은 ssh 를 못 쓰고 이 중계의 «정해진 동사»만 부른다.
+// 로컬 모델(bin/llm-local)용 원격 작업 중계 — 샌드박스 «밖»에서 돈다. 모델은 ssh 를 못 쓰고 이 중계의 «정해진 동사»만 부른다.
 // [WHY 2026-12-11] 사용자 설계: Qwen 이 gpu2·gpu1 에서 대상 저장소의 연구 잡을 연속으로 돌리게 하되 일반 셸은 주지 않는다.
 //   판정·명령 조립 = 대상의 remote-op-core.mjs(순수 · 오프라인 시험 remote-op-core.test.mjs). 이 파일은 소켓·ssh 실행·기록·수명만 맡는다.
 //   db-ro-broker.mjs 와 같은 모양: 토큰 경로 · 유닉스 소켓(0600) · 부모가 죽으면 같이 죽음 · 호출마다 remote.jsonl 한 줄.
@@ -16,7 +16,7 @@ import { loadPolicy as loadPolicyFile } from './lib/local-llm-policy.mjs';
 // [WHY 2026-12-11] vibe-ai 로 떼어 냄 — 이 파일은 «틀»(소켓·ssh 실행·기록·수명)만. 동사 정의(판정·명령 조립)는 대상마다 다르다 ⇒
 //   대상 설정 relays.remote_op.core 의 모듈(REMOTE_OP_CORE · 예 ~/.config/vibe-ai/targets/<대상>/.local_llm/remote-op-core.mjs)을 싣는다.
 //   정책 = REMOTE_OP_POLICY(대상 설정 settings.json) · 읽기 파일 기준 = REMOTE_OP_TARGET(대상 저장소 main 체크아웃) · 기록 = REMOTE_OP_DATA.
-//   셋 다 실행기(bin/lib/qwen-relays.sh)가 샌드박스 밖에서 준다 — 모델의 워크트리 사본이 아니다.
+//   셋 다 실행기(bin/lib/llm-relays.sh)가 샌드박스 밖에서 준다 — 모델의 워크트리 사본이 아니다.
 for (const k of ['REMOTE_OP_CORE', 'REMOTE_OP_POLICY', 'REMOTE_OP_TARGET', 'REMOTE_OP_DATA'])
   if (!process.env[k]) { console.error(`${k} 없음`); process.exit(2); }
 const { handle } = await import(pathToFileURL(path.resolve(process.env.REMOTE_OP_CORE)).href);

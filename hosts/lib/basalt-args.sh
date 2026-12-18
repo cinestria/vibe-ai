@@ -7,7 +7,7 @@
 #   --lazy --idle-unload 300 = 첫 요청에 올리고 5분 놀면 내린다(같은 호스트의 배치 잡과 메모리를 나눠 쓴다 · 올라간 몫은
 #   잡 대기열이 GPU 를 쥔 규약 밖 프로세스로 실측해 예산에서 뺀다).
 # [WHY 2026-12-09] 0.7.1 → 0.7.2(사용자 «올려봐»). 0.7.2 는 --max-running 기본을 1 로 내렸다 ⇒ 명시 4(스튜디오 /llm·/agent·
-#   qwen-local 동시 요청 · 4 동시 166~190 t/s 실측). --script-filter auto = 프롬프트에 없는 문자 체계(한자·가나) 억제 —
+#   llm-local 동시 요청 · 4 동시 166~190 t/s 실측). --script-filter auto = 프롬프트에 없는 문자 체계(한자·가나) 억제 —
 #   같은 한국어 5문항에서 0.7.1 은 2/5 답에 한자가 섞였고 0.7.2+auto 는 0/5 · gpu2 실측.
 #   🔴 `ban-cjk` 는 쓰지 말 것 — 한글까지 막아 한국어 질문에 영어로만 답했고(한글 0/61·0/162·0/259), --lazy 첫 응답은
 #   깨진 글자였다(여러 호스트 운영에 올렸다가 되돌림, 2026-12-09).
@@ -28,5 +28,5 @@ BASALT_VERSION_DIR='basalt/basalt-v0.9.0-linux-arm64'
 BASALT_PACK='basalt-models/Qwen4-35B-A3B-NVFP4.basalt'
 # [WHY 2026-12-10] 사용자 «1M 안 쓸 이유가 없다» — KV 는 공용 풀(elastic)이라 세션이 실제로 쓴 만큼만 잡는다(실측 128K 때 `kv 0.1/6.1GiB elastic
 #   slots=4 ceiling=524288`). 1M = 상한만 올라간다: 짧은 작업은 메모리 그대로, 네 슬롯이 다 차는 최악은 ~50GiB(128K 실측 비례 · 잡 대기열이
-#   규약 밖 실측으로 예산에서 뺀다). Qwen4-35B-A3B 문서 상한 = 1,048,576(docs/models/qwen4-35b-a3b.md). 짝 = bin/qwen-local 의 CLAUDE_CODE_* 창.
+#   규약 밖 실측으로 예산에서 뺀다). Qwen4-35B-A3B 문서 상한 = 1,048,576(docs/models/qwen4-35b-a3b.md). 짝 = bin/llm-local 의 CLAUDE_CODE_* 창.
 BASALT_ARGS='--port 8091 --max-context 1048576 --kv int8 --ple-io ram --resident-budget-gib 4 --fit-max-tokens --vision dynamic --alias qwen4-35b-a3b --lazy --idle-unload 300 --max-running 4 --script-filter auto'

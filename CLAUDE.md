@@ -15,7 +15,7 @@
 | 세션 | 브랜치 | 커밋 | main 병합 · 푸시 |
 | :--- | :--- | :--- | :--- |
 | 사람이 띄운 Claude Code | `main` · `claude/<이름>` | 작업 단위가 끝나고 확인했으면 **묻지 않고** 바로 | **묻지 않고** 바로 — 워크트리면 main 체크아웃에서 `git merge --no-edit claude/<이름>` → `git push origin main` |
-| Qwen 실행(`bin/qwen-local`) | `local/<실행 id>` | 스스로 · 경로 지정(`git commit -- <경로>`) | 하지 않는다 — 서버가 푸시하고, 병합은 사람이 화면의 «main 에 병합» 버튼으로 |
+| Qwen 실행(`bin/llm-local`) | `local/<실행 id>` | 스스로 · 경로 지정(`git commit -- <경로>`) | 하지 않는다 — 서버가 푸시하고, 병합은 사람이 화면의 «main 에 병합» 버튼으로 |
 
 - 커밋 대상 = **내가 만진 파일만**: `git commit -- <경로>…`(새 파일은 `git add -- <파일>` 먼저). main 체크아웃은 다른 세션 · Qwen 병합이 같이 쓰므로 `git add -A` 금지.
 - 메시지 = `type(scope): 한국어 제목` + 한국어 본문. `type` = `feat` · `fix` · `perf` · `refactor` · `docs` · `chore` · `test` · `style`. 병합 커밋 = `chore(merge): <브랜치> — <무엇>`.

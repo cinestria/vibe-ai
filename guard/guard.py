@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qwen-local 명령 검사기 — Claude Code PreToolUse 훅(Bash). 로컬 모델이 내린 셸 명령을 허용·확인요청·거부로 가른다.
+"""llm-local 명령 검사기 — Claude Code PreToolUse 훅(Bash). 로컬 모델이 내린 셸 명령을 허용·확인요청·거부로 가른다.
 
 [WHY 2026-12-06] 사용자: 「클로드 토큰 떨어졌을 때 명령을 직접 내리긴 해야 하거든」 — 그때 gpu1 로컬 모델(Basalt Qwen4)이
   이 저장소에서 Claude Code 를 몬다. 평소 Claude 의 판단이 맡던 «이 명령 괜찮나»를 대신할 것이 필요하다. 세 단계:
@@ -28,7 +28,7 @@ import urllib.request
 GUARD_URL = os.environ.get("QWEN_LOCAL_GUARD_URL", "http://127.0.0.1:18434").rstrip("/")
 # 맥 로컬 검사 서버(hosts/mac-guard) — 기본은 쓰지 않는다(빈 값). 2026-12-10 실측: 같은 GGUF·같은 기준으로 판정 97.1% 일치·위험 8/8 거부였지만
 #   명령 하나(두 기준 동시) 중앙값 맥 1.92초 vs gpu1 터널 1.57초 — 맥 Metal 계산이 터널 왕복보다 느렸다. 켜려면 이 변수에 주소를 준다.
-LOCAL_GUARD_URL = os.environ.get("QWEN_LOCAL_GUARD_LOCAL_URL", "").rstrip("/")  # gpu1 ollama 터널(bin/qwen-local)
+LOCAL_GUARD_URL = os.environ.get("QWEN_LOCAL_GUARD_LOCAL_URL", "").rstrip("/")  # gpu1 ollama 터널(bin/llm-local)
 # [WHY 2026-12-12] 모델 관문(gpu1 gate/vibe-gate.mjs) — 관문이 모델 응답을 넘기면서 Bash 호출마다 Granite 점수를 미리 만들어
 #   tool_use id 로 적어 둔다(Claude Code auto mode(권한 자동 판정)의 «서버 검토»와 같은 나눔). 이 훅은 그 점수를 받아 집행만 한다. 주소가 없으면 예전 길.
 GATE_URL = os.environ.get("QWEN_LOCAL_GATE_URL", "").rstrip("/")
@@ -48,7 +48,7 @@ DATA = os.path.join(os.path.expanduser(os.environ.get("VIBE_AI_DATA") or "~/.loc
 LOG = os.path.join(DATA, "guard.jsonl")
 # [WHY 2026-12-06] 스튜디오 「로컬 에이전트」(사용자: 확인 명령은 「화면에 승인 카드」) — `claude -p` 에는 승인 창이 없어 ask 가 곧 거부다.
 #   그래서 이 훅이 직접 스튜디오에 승인을 청하고 결정이 날 때까지 기다린다(최대 APPROVAL_WAIT 초 · 넘기면 거부).
-#   주소가 없으면(터미널 qwen-local) 예전처럼 ask 를 그대로 돌려 Claude Code 의 승인 창이 묻는다.
+#   주소가 없으면(터미널 llm-local) 예전처럼 ask 를 그대로 돌려 Claude Code 의 승인 창이 묻는다.
 APPROVAL_URL = os.environ.get("QWEN_LOCAL_APPROVAL_URL", "").rstrip("/")
 RUN_ID = os.environ.get("QWEN_LOCAL_RUN_ID", "")
 # [WHY 2026-12-10] 사용자 «그 세션에서 허용했던 건 기억해 놨다가 자동으로 허용». 사람이 승인 카드에서 «허용» 한 명령을 범위(연속 실행 사슬 · 아니면 실행)별로
@@ -85,7 +85,7 @@ APPROVAL_WAIT = 600
 
 # ── 정책 파일(<대상 설정>/settings.json) ─────────────────────────────────────
 # [WHY 2026-12-10] 경로는 모델이 바꿀 수 없는 곳에서 정한다(워크트리 사본이 끼어들 틈을 없앤다).
-# [WHY 2026-12-11] vibe-ai 로 떼어 낸 뒤 = 대상 설정 폴더(VIBE_AI_TARGET_CONFIG). 이 훅의 환경은 실행기(bin/qwen-local)가 env -i 로
+# [WHY 2026-12-11] vibe-ai 로 떼어 낸 뒤 = 대상 설정 폴더(VIBE_AI_TARGET_CONFIG). 이 훅의 환경은 실행기(bin/llm-local)가 env -i 로
 #   지은 Claude Code 프로세스의 것이다 — 모델의 Bash 가 바꾼 환경변수는 훅에 닿지 않는다. 없으면 경로 없음 → 정책 오류 → 전부 거부.
 _CFG = os.environ.get("VIBE_AI_TARGET_CONFIG", "")
 POLICY_PATH = os.path.realpath(os.path.join(_CFG, "settings.json")) if _CFG else ""
@@ -528,7 +528,7 @@ def granite(cmd: str, crit: str) -> str:
     return m[-1].lower()
 
 
-# 관문에 보내는 검사 정책 = granite 절만(규칙 단계는 맥에 남는다). 바이트가 곧 이름(sha256)이라 qwen-local 의 등록과 이 훅의 대조가
+# 관문에 보내는 검사 정책 = granite 절만(규칙 단계는 맥에 남는다). 바이트가 곧 이름(sha256)이라 llm-local 의 등록과 이 훅의 대조가
 #   같은 함수에서 나와야 한다 — 키 정렬·구분자 고정.
 GRANITE_KEYS = ("g_model", "g_ctx", "g_crit", "g_nothink", "g_scoring", "g_user", "g_cmd_max", "g_options", "g_timeout")
 
@@ -843,7 +843,7 @@ def out(decision: str, reason: str, stage: str, cmd: str, ms: int):
     except OSError:
         pass
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
-                                            "permissionDecisionReason": f"[qwen-local 검사 · {stage}] {reason}"}}, ensure_ascii=False))
+                                            "permissionDecisionReason": f"[llm-local 검사 · {stage}] {reason}"}}, ensure_ascii=False))
     sys.exit(0)
 
 
@@ -891,7 +891,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--granite-blob"]:  # bin/qwen-local 이 관문에 등록할 바이트(훅과 같은 함수)
+    if sys.argv[1:] == ["--granite-blob"]:  # bin/llm-local 이 관문에 등록할 바이트(훅과 같은 함수)
         if POLICY is None:
             print(POLICY_ERR, file=sys.stderr)
             sys.exit(1)

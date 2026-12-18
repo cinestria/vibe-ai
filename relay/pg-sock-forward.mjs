@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// [WHY 2026-12-07] 로컬 모델(bin/qwen-local) 샌드박스는 루프백 TCP connect 를 막는다(EPERM 실측) — 유닉스 소켓만 열 수 있다.
+// [WHY 2026-12-07] 로컬 모델(bin/llm-local) 샌드박스는 루프백 TCP connect 를 막는다(EPERM 실측) — 유닉스 소켓만 열 수 있다.
 //   그래서 샌드박스 밖에서 «소켓 → 로컬 시험 PG 컨테이너(127.0.0.1:54322)» 를 그대로 잇는다. 바이트만 옮긴다(인증·SQL 은 PG 가).
 //   끝은 로컬 docker 컨테이너뿐 — 프로덕션 DB 로 가는 길은 없다(그건 읽기 전용 db-ro-broker 하나).
 // 사용: bun relay/pg-sock-forward.mjs <소켓 경로>     (예: /private/tmp/ql-pg-ab12/.s.PGSQL.5432)

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# llm-local-bg — bin/agent-bg 로 등록된 백그라운드 작업의 실행기(스튜디오 서버가 띄운다 · 모델이 직접 부르지 않는다).
+#
+# [WHY 2026-12-10] 사용자 «백그라운드 작업» — Qwen 은 잡을 기다리려고 `sleep 200; remote-op-agent jobs …` 를 반복해 턴을 붙잡았다.
+#   이 실행기는 그 일을 «턴 밖»으로 옮긴다: 스튜디오 서버(local-agent-bg.ts)가 실행 하나당 하나씩 띄우고(프로세스 그룹째 분리 · detached),
+#   명령은 bin/llm-local-sandbox 의 **좁은 네트워크 모드**(--net sockets-only)에서 돈다 — 쓰기·읽기 거부 경로는 기본 모드와 같고(한 곳),
+#   네트워크는 이 작업의 중계 소켓(remote-op · db-ro · 시험 DB)만 열린다. 기본 모드(localhost TCP 전부)를 오래 도는 일에 열면
+#   스튜디오 API(:5173)·로컬 PG(:54322)·Basalt 중계에 닿는다 = 그 턴의 울타리 탈출 ⇒ 열지 않는다.
+#   돌는 동안 원격 중계·DB 읽기 중계·시험 DB 소켓이 필요하다 — 기동부는 bin/lib/llm-relays.sh 한 곳(bin/llm-local 과 공용 · 복사 금지), 작업이 끝나면 같이 내린다.
+# 🔒 종료 코드는 서버가 자식의 exit 이벤트로 읽고(기록 = QWEN_BG_EXIT 파일 — 서버가 재시작돼도 이어 읽는다) — 0 이면 done, 아니면 failed.
+#   중지 = 서버가 프로세스 그룹 전체를 죽인다(자식 sleep·ssh 까지 · 실행기가 그룹 리더라 -pid 로 전부 죽는다).
+#
+# 호출자 env: QWEN_BG_WT(워크트리 — llm-local-sandbox 가 검증) · QWEN_BG_JOB_ID(기록 키) · QWEN_BG_EXIT(종료 코드 파일 경로) ·
+#   QWEN_LOCAL_RUN_ID(중계 기록) · QWEN_LOCAL_PG_DB(있으면 시험 DB 소켓) · 끔: QWEN_LOCAL_NO_DB=1 · QWEN_LOCAL_NO_REMOTE=1.
+#   [WHY 2026-12-10] «실행마다 폴더 하나»: QWEN_BG_WT 가 새 실행 폴더(sandbox/<id>/<대상 이름>)면 TMPDIR=<root>/tmp 로 준다.
+# 쓰기: bin/llm-local-bg -- <명령…>      (stdout·stderr 는 서버가 로그 파일로 리다이렉트한다)
+set -uo pipefail
+source "$(dirname "$0")/lib/target.sh"  # [WHY 2026-12-11] vibe-ai — QBASE·대상 설정(중계)
+ROOT="$VIBE_AI_HOME"
+WT="${QWEN_BG_WT:-}"
+[ "${1:-}" = "--" ] || { echo "❌ 쓰기: bin/llm-local-bg -- <명령…>" >&2; exit 2; }
+shift; [ $# -gt 0 ] || { echo "❌ 명령이 없다" >&2; exit 2; }
+[ -n "$WT" ] || { echo "❌ QWEN_BG_WT 가 없다" >&2; exit 2; }
+# [WHY 2026-12-10] «실행마다 폴더 하나» — 새 실행(QWEN_BG_WT=sandbox/<id>/<대상 이름>)이면 TMPDIR=<root>/tmp 로 준다(실행 폴더 안
+#   tmp — llm-local-sandbox 의 T 가 이 값을 쓴다). 옛 실행(wt/<id>)은 예전 그대로(공유 TMPDIR).
+SB="$(cd "$QBASE/sandbox" 2>/dev/null && pwd -P)"
+if [ -n "$SB" ]; then
+  case "$WT" in
+    "$SB"/*/"$VA_WT_NAME")
+      RR="${WT%/*}"
+      if [ -d "$RR/tmp" ]; then export TMPDIR="$RR/tmp"; fi
+      ;;
+  esac
+fi
+# 공용 중계 조각(bin/lib/llm-relays.sh)이 읽는 값 — 원격 중계의 git 폴더 = 이 작업의 워크트리.
+WORKDIR="$WT"
+# [WHY 2026-12-10] Granite 주소(원격 중계 exec 3단 판정) — 기본은 gpu1 ollama 터널(llm-local 과 같은 기본). 맥 중계(18443)를 쓰려면
+#   QWEN_BG_GUARD_PORT 로 준다. 터널이 없으면 exec 판정 단계만 거부된다(다른 동사는 그대로).
+GPORT="${QWEN_BG_GUARD_PORT:-18434}"
+# 유닉스 소켓 경로 104자 제한 ⇒ 짧게. /tmp 가 아니라 실경로 /private/tmp — Seatbelt 는 실경로로 맞춘다(llm-local 과 같은 이유).
+DBSOCK=""; ROPSOCK=""; PGSOCK=""; PGDIR=""
+[ -z "${QWEN_LOCAL_NO_DB:-}" ] && [ -n "$VA_DB_BROKER" ] && DBSOCK="/private/tmp/ql-bg-db-$(openssl rand -hex 6).sock"
+[ -z "${QWEN_LOCAL_NO_REMOTE:-}" ] && [ -n "$VA_ROP_CORE" ] && ROPSOCK="/private/tmp/ql-bg-rop-$(openssl rand -hex 6).sock"
+if [ -n "${QWEN_LOCAL_PG_DB:-}" ]; then
+  PGDIR="/private/tmp/ql-bg-pg-$(openssl rand -hex 4)"; mkdir -m 700 "$PGDIR"; PGSOCK="$PGDIR/.s.PGSQL.5432"
+fi
+# 중계 3종 기동 — 정본 = bin/lib/llm-relays.sh(bin/llm-local 과 한 곳). 실행 명령에 실을 환경 = DB_ENV + ROP_ENV → 샌드박스 --env 로 넘긴다.
+source "$ROOT/bin/lib/llm-relays.sh"
+qwen_relays_start
+SB_ENV=()
+for kv in ${DB_ENV[@]+"${DB_ENV[@]}"} ${ROP_ENV[@]+"${ROP_ENV[@]}"}; do SB_ENV+=(--env "$kv"); done
+# 네트워크 = 이 작업의 중계 소켓만(샌드박스 좁은 모드 — 기본 모드와 달리 localhost TCP 는 전부 거부).
+# 🔒 중계가 하나도 없으면(다 끄고 시험 DB 도 없음)에도 sockets-only 로 간다 — 그 땐 소켓 0개 = 네트워크 완전 거부.
+#   기본 모드로 넘기면(localhost TCP 전부) 그 턴의 울타리보다 넓어지므로 넘기지 않는다.
+SB_NET=(--net sockets-only)
+for s in "$DBSOCK" "$ROPSOCK" "$PGSOCK"; do [ -n "$s" ] && SB_NET+=(--socket "$s"); done
+# 중지(프로세스 그룹 kill)는 SIGTERM 을 받는다 — 중계를 내리고 종료 코드를 남긴 채 끝난다(exit 파일은 서버의 재시작 뒤 확인용 안전판).
+trap 'qwen_relays_stop; [ -n "${QWEN_BG_EXIT:-}" ] && [ ! -e "$QWEN_BG_EXIT" ] && echo 143 >"$QWEN_BG_EXIT"; true' TERM
+"$ROOT/bin/llm-local-sandbox" ${SB_NET[@]+"${SB_NET[@]}"} ${SB_ENV[@]+"${SB_ENV[@]}"} "$WT" -- "$@"
+code=$?
+echo "— 작업 끝(종료 코드 $code)"
+qwen_relays_stop
+[ -n "${QWEN_BG_EXIT:-}" ] && echo "$code" >"$QWEN_BG_EXIT"
+exit $code

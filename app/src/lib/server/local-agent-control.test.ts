@@ -6,7 +6,7 @@ const cfgDir = path.resolve(__dirname, '../../../test/fixtures/demo/.local_llm')
 describe('울타리 병합 관문', () => {
 	const re = controlPlaneRe(cfgDir);
 	it('정책 파일의 정규식이 실행기·검사기·중계·정책을 잡고 일반 파일은 놓아준다', () => {
-		expect(controlPlaneHits(['bin/qwen-local', 'bin/qwen-local-sandbox', 'bin/agent-bg', '.claude/local-model/guard.py', '.local_llm/settings.json',
+		expect(controlPlaneHits(['bin/llm-local', 'bin/llm-local-sandbox', 'bin/agent-bg', '.claude/local-model/guard.py', '.local_llm/settings.json',
 			'bin/mac-wg', 'scripts/src/lib/remote-op-core.mjs', 'apps/web/src/lib/server/local-agent.ts', 'apps/web/src/routes/api/agent/runs/+server.ts'], re)).toHaveLength(9);
 		expect(controlPlaneHits(['modules/standalone/x.rs', 'docs/wiki/llm/USAGE.md', 'apps/web/src/routes/report/+page.svelte', 'bin/research/batch/run.sh'], re)).toEqual([]);
 	});

@@ -3,11 +3,11 @@ import path from 'path';
 import { spawn } from 'child_process';
 
 /**
- * 모델 한 턴(bin/qwen-local)을 서버와 «떼어» 띄우고, 출력은 파일로 받아 따라 읽는다.
+ * 모델 한 턴(bin/llm-local)을 서버와 «떼어» 띄우고, 출력은 파일로 받아 따라 읽는다.
  *
  * [WHY 2026-12-11] 사용자 «studio 프론트엔드와 ai 동작하는 서버를 따로» — 예전엔 턴이 이 서버의 자식이고 출력이 파이프였다
  *   ⇒ 서버를 다시 띄우면(패키지 올리기 · 코드 고치기 · 오류) 도는 턴이 같이 죽었다(12-11 SvelteKit 3 를 못 올리고 기다린 이유).
- *   이제 턴 = 새 세션(setsid)의 /bin/sh 감싸개 → bin/qwen-local. 출력은 runs/<id>.turn/{out,err} 파일, 끝나면 exit 파일.
+ *   이제 턴 = 새 세션(setsid)의 /bin/sh 감싸개 → bin/llm-local. 출력은 runs/<id>.turn/{out,err} 파일, 끝나면 exit 파일.
  *   서버는 파일을 읽은 위치(offset)를 실행 기록에 남긴다 — 서버가 다시 떠도 그 위치부터 이어 읽고, 끝났으면 마무리(커밋·푸시·다음 사이클)를 한다.
  * 🔴 턴 파일은 runs/ 아래(모델 쓰기 범위 밖) — 샌드박스 밖 프로세스(이 서버·sh 감싸개)가 쓰고 읽는 파일은 모델이 바꿔치기할 수 없는 곳에
  *   (원칙 = docs/wiki/digest/safety.md [1r8z3h] · 3282618). 폴더 0700.
@@ -82,8 +82,8 @@ export function groupAlive(sh: number): boolean {
 }
 
 /**
- * [WHY 2026-12-11] 턴 멈추기 — bin/qwen-local 하나가 아니라 «그룹 전체»(qwen-local · sandbox-exec · claude · 중계)에 TERM, graceMs 뒤에도
- *   남았으면 KILL. 예전처럼 qwen-local 에만 TERM 을 보내면 bash 는 죽어도 그 아래 claude 가 살아남아 같은 워크트리에서 계속 일했다
+ * [WHY 2026-12-11] 턴 멈추기 — bin/llm-local 하나가 아니라 «그룹 전체»(llm-local · sandbox-exec · claude · 중계)에 TERM, graceMs 뒤에도
+ *   남았으면 KILL. 예전처럼 llm-local 에만 TERM 을 보내면 bash 는 죽어도 그 아래 claude 가 살아남아 같은 워크트리에서 계속 일했다
  *   (실측 fo6l 12-11 · pid 70095). 감싸개는 TERM 을 처리기로 받아 남고, 명령이 끝나면 exit 파일을 쓴다(KILL 이면 감싸개도 죽는다 — 끝 판정은 «감싸개 사라짐»).
  *   백그라운드 작업(bin/agent-bg)은 서버가 자기 그룹으로 띄우므로 여기 들지 않는다(stopRunBgJobs 가 따로).
  */
@@ -111,7 +111,7 @@ export function exitCode(f: TurnFiles): number | null | undefined {
 	return Number.isFinite(n) ? n : null;
 }
 
-/** 명령(bin/qwen-local)의 pid — 멈추기에 쓴다(예전 r.child.kill 과 같은 대상). */
+/** 명령(bin/llm-local)의 pid — 멈추기에 쓴다(예전 r.child.kill 과 같은 대상). */
 export function commandPid(f: TurnFiles): number | undefined {
 	try {
 		const n = Number(fs.readFileSync(f.pid, 'utf8').trim());

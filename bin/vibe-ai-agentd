@@ -19,7 +19,7 @@
 #   «고정 판»($VIBE_AI_DATA/tool/<커밋> · git archive 사본)에서 돈다. 실행기·검사기·중계·샌드박스 규칙·대상 정책(상대 경로면)도 그 판의 것.
 #   ⇒ 모델의 변경이 main 에 병합돼도 도는 데몬은 그대로이고, 판 올리기(upgrade)·되돌리기(rollback)는 사람이 한다 — 사람이 그 대화에서
 #   분명히 시키면 사람이 띄운 Claude 세션이 대신 돌릴 수 있다(2026-12-17 · CLAUDE.md). 모델(Qwen)은 이 스크립트에 닿지 못한다.
-#   고정 판 폴더는 모델 샌드박스의 쓰기 범위 밖이다(bin/qwen-local-sandbox — 실행 폴더·임시·캐시만 쓰기).
+#   고정 판 폴더는 모델 샌드박스의 쓰기 범위 밖이다(bin/llm-local-sandbox — 실행 폴더·임시·캐시만 쓰기).
 set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 

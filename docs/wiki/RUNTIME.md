@@ -40,7 +40,7 @@ main 에 무엇이 병합돼도 도는 데몬은 그대로다.
 
 - 판 올리기·되돌리기는 **사람이 정한다** — 사람이 직접 하거나, 사람이 대화에서 분명히 시킨 Claude 세션이 그 한 번 돌린다(Qwen · 자동 올리기 없음). 소스 체크아웃의 스크립트로만(고정 판 안의 스크립트는 거부). 처음 `start` 때 판이 없으면 main 으로 만든다.
 - 판 폴더에는 표식 `.vibe-ai-pinned`(`sha` · `source` = 원본 체크아웃 · `at`)가 있다. 검사기는 이것으로 중계 클라이언트의 «믿는 자리»를 가린다(SAFETY).
-- 고정 판 폴더는 모델 샌드박스의 쓰기 범위 밖이다(실행 폴더 · 임시 · 캐시만 쓰기 — `bin/qwen-local-sandbox`).
+- 고정 판 폴더는 모델 샌드박스의 쓰기 범위 밖이다(실행 폴더 · 임시 · 캐시만 쓰기 — `bin/llm-local-sandbox`).
 - `app/.env` 는 소스 체크아웃의 것을 가리킨다(설정은 판이 아니다). 커밋되지 않는 설정(설정 자리 `~/.config/vibe-ai/` 의 `targets/` · `machine.json`)은 판을 만들 때 판 안(`<판>/local/`)으로 얼린다 — 판 안의 읽기는 그 사본만 본다(`.vibe-ai-pinned`). 정책을 고친 뒤에도 판을 올려야 반영되고, 코드가 같아도 설정이 다르면 `upgrade` 가 설정만 다시 얼린다. 같은 폴더의 관문 토큰은 얼리지 않는다. node_modules 는 잠금 파일이 같으면 APFS 클론, 다르면 `npm ci`.
 - 판 폴더는 지금 · 직전 · 최근 2개만 남긴다(`current` · `previous` 링크).
 - 🔴 **턴은 시작할 때의 판으로 끝까지 돈다.** 판을 올려도 이미 도는 턴의 실행기·검사기는 옛 판이고, 다음 턴부터 새 판이다.
@@ -86,7 +86,7 @@ VIBE_AI_DATA=~/.local/share/vibe-ai/self            # 실행 기록 · 실행 �
 | `VIBE_AI_CONFIG` | `~/.config/vibe-ai` | 설정 자리 — 체크아웃은 이것 → 옛 `<도구 자리>/local`(옮기기 전 호환) → `~/.config/vibe-ai` 순서로 찾고, 고정 판은 얼린 `<판>/local` 만 본다(`bin/lib/machine.py dirs` · 앱 `target.ts configDirs`) |
 | `VIBE_AI_DATA` | `~/.local/share/vibe-ai` | 실행 기록 · 실행 폴더(sandbox) · 승인 기억 · 검사 기록 · 고정 판 |
 
-- 실행기(`bin/qwen-local*`)도 같은 `app/.env` 의 `VIBE_AI_*` 를 읽는다(`bin/lib/target.sh`). 대상 설정은 `bin/lib/target_cfg.py` 가 풀어 준다
+- 실행기(`bin/llm-local*`)도 같은 `app/.env` 의 `VIBE_AI_*` 를 읽는다(`bin/lib/target.sh`). 대상 설정은 `bin/lib/target_cfg.py` 가 풀어 준다
   — 프롬프트의 `{home}` 은 도구 자리(고정 판), `{target}` 은 대상 저장소.
 - 머신 설정 = 설정 자리의 `machine.json`(`~/.config/vibe-ai/machine.json` · 없으면 견본 `local.example/machine.json` · 시험은 `VIBE_AI_MACHINE` 으로 견본을 고정) — 역할 이름 `gpu1` · `gpu2` 마다 실제 이름(화면 표시) · ssh 별칭 · 관문 경로 이름 · 예산 장부의 호스트 이름 · WireGuard 주소 · systemd 유닛 접두 · 직결선 주소, 그리고 맥 WireGuard · 상태 폴더.
   앱은 `app/src/lib/server/machine.ts`, 셸·파이썬은 `bin/lib/machine.py`(`shell` = `M_*` 변수)로 읽는다. 화면 이름(`hosts.<역할>.label`)은 루트 레이아웃 데이터 `hostNames` 로 실려 화면이 `#lib/host-names.svelte.ts` 의 `hostName()` 으로 쓴다 — 화면 글에 역할 이름을 박지 않는다. 옛 이름(실제 호스트 이름 · ssh 별칭)으로 준 호스트 지정도 역할 이름으로 풀린다.
@@ -109,7 +109,7 @@ vibe-ai 자신도 Qwen 으로 고친다. 위험은 «모델이 지금 자기를 
   주석만 바뀐 TS·JS 울타리 파일은 검토 없이 지나간다([SAFETY](SAFETY.md) 울타리 관문).
 - 정책 파일 편집은 모델에게 거부(`protected-paths.re`). 연속 실행도 쓸 수 있다 — 병합 · 판 올리기는 여전히 사람이 정한다.
 - 병합 전 검사(`vibe-ai.json`): 앱 타입·시험 · 검사기 정책 시험 · 관문 시험 · 셸·JS·파이썬·JSON 문법.
-  검사는 실행 워크트리에서 Seatbelt(`bin/qwen-local-sandbox`) 안에서 돈다 — 로컬 포트 listen · `.env*` 읽기 · setuid 명령이 막히므로 시험은 그것 없이 짠다(사람 세션의 확인은 샌드박스 밖이라 거기서만 통과하는 시험이 숨는다).
+  검사는 실행 워크트리에서 Seatbelt(`bin/llm-local-sandbox`) 안에서 돈다 — 로컬 포트 listen · `.env*` 읽기 · setuid 명령이 막히므로 시험은 그것 없이 짠다(사람 세션의 확인은 샌드박스 밖이라 거기서만 통과하는 시험이 숨는다).
 - 🔴 웹 앱은 소스 체크아웃에서 바로 돈다 — 병합 버튼을 누르면 고친 화면이 곧바로 뜬다. 깨지면 웹 앱만 500 이고 실행은 데몬에 있어 끊기지 않는다.
 
 ## 5. 저장소 자리
@@ -117,8 +117,8 @@ vibe-ai 자신도 Qwen 으로 고친다. 위험은 «모델이 지금 자기를 
 | 자리 | 무엇 |
 | :--- | :--- |
 | `app/` | SvelteKit 3 앱 — 웹 앱이자 데몬(`VIBE_AI_ROLE=agentd`). `#lib/…` 가져오기 · 환경변수는 `app/src/env.ts` |
-| `bin/` | 실행기 `qwen-local*` · 데몬 `vibe-ai-agentd` · 모델이 부르는 중계 손잡이 `agent-bg` · `remote-op-agent` · `db-ro-agent` · 더블클릭 `run-*.command` |
-| `bin/lib/` | `target.sh`(대상·설정·데이터 경로 해석) · `target_cfg.py` · `machine.py`(머신 설정) · `qwen-relays.sh` · `pty-bridge.py` |
+| `bin/` | 실행기 `llm-local*` · 데몬 `vibe-ai-agentd` · 모델이 부르는 중계 손잡이 `agent-bg` · `remote-op-agent` · `db-ro-agent` · 더블클릭 `run-*.command` |
+| `bin/lib/` | `target.sh`(대상·설정·데이터 경로 해석) · `target_cfg.py` · `machine.py`(머신 설정) · `llm-relays.sh` · `pty-bridge.py` |
 | `gate/` | 모델 관문 `vibe-gate.mjs` · 시험 |
 | `guard/` | 명령 검사기 `guard.py` · 훅 연결 `settings.json` · 정책 시험 · 관문 연동 시험 |
 | `relay/` | 샌드박스 밖 중계 — 원격 작업 중계 틀 · 정책 읽기 · Granite 판정 · 시험 DB 소켓 |

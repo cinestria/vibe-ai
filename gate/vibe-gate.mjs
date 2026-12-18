@@ -193,7 +193,7 @@ export function createGate(cfg) {
 			/* 꺼져 있다 */
 		}
 		ollamaStarting ??= (async () => {
-			// [WHY] ollama 는 평소 내려 둔다(사용자) — 쓸 때 띄우고 KEEP_ALIVE 5분 뒤 모델은 스스로 내려간다(qwen-local 과 같은 명령).
+			// [WHY] ollama 는 평소 내려 둔다(사용자) — 쓸 때 띄우고 KEEP_ALIVE 5분 뒤 모델은 스스로 내려간다(llm-local 과 같은 명령).
 			const p = spawn('/bin/sh', ['-c', cfg.ollamaCmd], { detached: true, stdio: 'ignore' })
 			p.unref()
 			for (let i = 0; i < 30; i++) {

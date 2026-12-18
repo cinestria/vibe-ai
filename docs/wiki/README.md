@@ -22,7 +22,7 @@
 ## 1. 무엇인가
 
 추론은 맥에서 하지 않는다. **GPU 호스트(멀티 GPU 지원) — 역할 이름 `gpu1` · `gpu2` …** 에 NVFP4 로 양자화한 Qwen4-35B-A3B(Basalt)가 systemd 유닛으로 떠 있고,
-맥은 그것으로 **Claude Code 를 운전**한다(`bin/qwen-local`). 모델 호출은 gpu1 의 **모델 관문** 하나로 가고([GATE](GATE.md)),
+맥은 그것으로 **Claude Code 를 운전**한다(`bin/llm-local`). 모델 호출은 gpu1 의 **모델 관문** 하나로 가고([GATE](GATE.md)),
 관문은 응답을 넘기면서 Bash 호출마다 검사 점수를 미리 만든다. **막는 일은 맥이 한다** — 명령이 도는 곳이 마지막 문이다.
 
 모델이 일하는 곳은 **대상 저장소**(예: 서비스 저장소 · vibe-ai 자신)다. 이 저장소는 **도구 자리**(실행기 · 검사기 · 중계 · 화면)이고,
@@ -37,7 +37,7 @@ flowchart LR
   subgraph MAC["맥"]
     WEB["웹 앱 :5180<br/>/agent · /llm · /image · /video · /machines · /wiki"]
     AGENTD["실행 데몬 :5190 — 하나가 모든 대상<br/>대상 A · 대상 B(실행마다 대상을 고름)<br/>고정 판 tool/&lt;커밋&gt;"]
-    LAUNCH["qwen-local → Claude Code<br/>env 비움 · Seatbelt 샌드박스"]
+    LAUNCH["llm-local → Claude Code<br/>env 비움 · Seatbelt 샌드박스"]
     GUARD["guard.py — Bash 검사<br/>확정 거부 → 확정 허용 → 관문 점수"]
     RELAY["샌드박스 밖 중계(유닉스 소켓)<br/>db-ro · remote-op · 시험 DB · agent-bg"]
     MACRELAY["맥 고정 포트 중계<br/>18441~18444"]
@@ -88,12 +88,12 @@ flowchart LR
 | ollama + Granite Guardian 4.1 8B Q8 | gpu1 — 127.0.0.1:11434 | 검사 모델 — 명령을 거부·확인 기준으로 점수 | 대상 설정 `settings.json` granite 절 · GPU 빌드 = `~/ollama-new` |
 | 웹 앱 | 맥 — localhost:5180(`app/` · Vite dev) | 화면 · Chat · 그림 · 영상 · 머신 상태 · 위키(`/wiki` — 이 폴더를 그린다) · 대상 고르기(🎯) | `app/src/routes/` · `app/src/lib/server/llm-backend.ts` · `gate.ts` · `machine.ts` |
 | 실행 데몬 | 맥 — 127.0.0.1:5190(하나가 모든 대상 — 실행마다 대상을 고른다) | 실행 띄우기·이어 가기 · 승인 · 백그라운드 소켓 · 검사·병합 | `bin/vibe-ai-agentd` · `app/src/lib/server/local-agent*.ts` |
-| qwen-local 실행기 | 맥 — `bin/qwen-local` | Claude Code 기동 — env 비움 · 설정 합성 · 관문 연결 · 중계 소켓 | `bin/qwen-local` 머리말 |
-| Seatbelt 샌드박스 | 맥 — `bin/qwen-local-sandbox` | Claude Code 프로세스 자신을 제약 — 쓰기 = 그 실행 폴더만 | 대상 설정 `settings.json` sandbox 절 |
+| llm-local 실행기 | 맥 — `bin/llm-local` | Claude Code 기동 — env 비움 · 설정 합성 · 관문 연결 · 중계 소켓 | `bin/llm-local` 머리말 |
+| Seatbelt 샌드박스 | 맥 — `bin/llm-local-sandbox` | Claude Code 프로세스 자신을 제약 — 쓰기 = 그 실행 폴더만 | 대상 설정 `settings.json` sandbox 절 |
 | guard.py | 맥 — `guard/guard.py` | Bash 도구 검사 — 3단 판정 + 승인 카드 + 판정 기록 | 그 파일 + 정책 bash 절 |
 | DB 읽기 중계 | 맥 — `/private/tmp/ql-db-*.sock` | 대상 DB SELECT 전용 — 60초 · 500행 · 읽기 전용 역할 | 대상의 `scripts/src/db-ro-broker.mjs` · 클라이언트 `bin/db-ro-agent` |
 | 원격 작업 중계 | 맥 — `/private/tmp/ql-rop-*.sock` | gpu1 · gpu2 고정 동사 — 잡 제출 · 로그 · 동기화 · 읽기 exec | `relay/remote-op-broker.mjs` · 동사 = 대상 설정 폴더 옆 `remote-op-core.mjs` · 클라이언트 `bin/remote-op-agent` |
-| 시험 DB 중계 | 맥 — docker 컨테이너 | 실행마다 쓰기 가능한 시험 DB — 자격 증명은 안 실음 | `relay/pg-sock-forward.mjs` · `bin/qwen-local-task` |
+| 시험 DB 중계 | 맥 — docker 컨테이너 | 실행마다 쓰기 가능한 시험 DB — 자격 증명은 안 실음 | `relay/pg-sock-forward.mjs` · `bin/llm-local-task` |
 | 맥 고정 포트 중계 | 맥 — 127.0.0.1:18441~18444 | WireGuard 가 닿으면 그쪽, 아니면 ssh 터널로 | `hosts/mac-relay` |
 | 그림 서버 | gpu1 — :8093 · Ming 일꾼 :8094 · ComfyUI :8188(영상 · h3c · 자식) | 그림 — qwen · h3 · ming · h3c(H3-Image + LoRA · ComfyUI) · 영상 — MiniMax-H3 FL2VA(`/video/*` 잡) | `hosts/image/qwen-image-server.py` · `hosts/image-sync` · 영상 설치 `hosts/image/comfy-video-setup.sh` |
 | SearXNG | gpu1 — :8888 | 웹 검색 | `hosts/gpu1-services-install` |

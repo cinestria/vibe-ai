@@ -4,11 +4,11 @@ import type { SlashItem } from '#lib/slash-menu.ts';
 import { dataDir, targetConfig, targetNames, targetRepo } from './target';
 
 /**
- * 입력창 «/» 목록의 재료 — 세션(bin/qwen-local)이 실제로 보는 스킬·슬래시 명령.
+ * 입력창 «/» 목록의 재료 — 세션(bin/llm-local)이 실제로 보는 스킬·슬래시 명령.
  *
  * [WHY 2026-12-12] 사용자 «입력창에 / 를 입력하면 클로드처럼 쓸 수 있는 스킬 목록이 나왔으면». 지시 글은 `claude -p <글>` 로 그대로 가므로
  *   `/이름 인자` 로 시작하면 세션이 그 스킬·명령을 돈다(docs/wiki/SKILL.md). 목록은 두 갈래:
- *   - 프로젝트 스킬 = 대상 저장소의 스킬 폴더(vibe-ai.json skills.dir) — bin/qwen-local 이 플러그인으로 싣는 바로 그 폴더.
+ *   - 프로젝트 스킬 = 대상 저장소의 스킬 폴더(vibe-ai.json skills.dir) — bin/llm-local 이 플러그인으로 싣는 바로 그 폴더.
  *     이름 = `<skills.plugin>:<폴더 이름>` · 설명 = SKILL.md 머리말의 description.
  *   - 내장 = 세션이 init 사건에 실어 준 slash_commands(마지막으로 본 것 · <데이터>/slash-seen.json). 아직 본 적이 없으면 아래 BUILTIN.
  */

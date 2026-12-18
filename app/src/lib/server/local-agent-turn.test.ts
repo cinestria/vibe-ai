@@ -85,7 +85,7 @@ describe('spawnDetached — 떼어 띄우고 파일로 받기', () => {
 	});
 });
 
-// [WHY 2026-12-11] 실측 fo6l — qwen-local(bash)에만 TERM 을 보내면 그 아래 claude 가 살아남았다. 같은 모양: sh 가 자식(sleep)을 기다리며 돈다.
+// [WHY 2026-12-11] 실측 fo6l — llm-local(bash)에만 TERM 을 보내면 그 아래 claude 가 살아남았다. 같은 모양: sh 가 자식(sleep)을 기다리며 돈다.
 // [WHY 2026-12-12] 배포도 이 길로 띄운다(local-agent.ts followDeploy) — 띄운 프로세스(데몬)가 먼저 죽어도 배포는 끝까지 돌고 exit 파일을 남겨야
 //   다시 뜬 데몬이 결과를 이어 받는다. 띄운 쪽을 «먼저 끝나는 자식 node»로 흉내 낸다.
 describe('spawnDetached — 띄운 프로세스가 죽어도 끝까지 돈다', () => {

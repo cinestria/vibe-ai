@@ -1,6 +1,6 @@
 # bin/lib/target.sh — source 한다. 도구 자리 · 대상 저장소 · 대상 설정 · 데이터 폴더를 정한다(README «경로 세 개»).
 #   앱 쪽 같은 해석 = app/src/lib/server/target.ts. 상대 경로는 도구 자리(VIBE_AI_HOME) 기준.
-#   env 에 없으면 app/.env 의 VIBE_AI_* 를 읽는다 — 터미널에서 bin/qwen-local 을 바로 불러도 앱과 같은 대상을 본다.
+#   env 에 없으면 app/.env 의 VIBE_AI_* 를 읽는다 — 터미널에서 bin/llm-local 을 바로 불러도 앱과 같은 대상을 본다.
 # 정하는 것: VIBE_AI_HOME · VIBE_AI_TARGET · VIBE_AI_TARGET_CONFIG · VIBE_AI_DATA (export) · QBASE(= $VIBE_AI_DATA/qwen-local)
 VIBE_AI_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [ -f "$VIBE_AI_HOME/app/.env" ]; then

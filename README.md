@@ -15,7 +15,7 @@
 
 ## 설계에서 눈여겨볼 것
 
-1. **하네스는 Claude Code, 모델만 로컬.** 에이전트 루프 · 도구 · 컨텍스트 압축은 Claude Code 를 그대로 쓰고, 모델 호출만 GPU 상자의 Qwen4 로 돌린다(`bin/qwen-local`).
+1. **하네스는 Claude Code, 모델만 로컬.** 에이전트 루프 · 도구 · 컨텍스트 압축은 Claude Code 를 그대로 쓰고, 모델 호출만 GPU 상자의 Qwen4 로 돌린다(`bin/llm-local`).
    하네스를 새로 만들지 않고 «모델을 바꿨을 때 무엇이 깨지나»에 집중했다 → [GATE](docs/wiki/GATE.md).
 2. **모델을 믿지 않는 겹.** 모델의 손발(Bash · 파일 편집 · 네트워크)이 모두 맥 위에 있으므로, 새는 길마다 겹을 깔았다 → [SAFETY](docs/wiki/SAFETY.md).
 
@@ -63,7 +63,7 @@ flowchart LR
 | 1 | [`docs/wiki/README.md`](docs/wiki/README.md) | 전체 구조 · 구성 요소 · 문서 지도 |
 | 2 | [`docs/wiki/SAFETY.md`](docs/wiki/SAFETY.md) | 겹마다 무엇을 막나 · 우회하면 무엇이 새나 |
 | 3 | [`guard/guard.py`](guard/guard.py) · [`targets/example/.local_llm/settings.json`](targets/example/.local_llm/settings.json) | 명령 판정 3단 · 정책 정본 |
-| 4 | [`bin/qwen-local`](bin/qwen-local) · [`bin/qwen-local-sandbox`](bin/qwen-local-sandbox) | Claude Code 를 어떻게 띄우고 가두나 |
+| 4 | [`bin/llm-local`](bin/llm-local) · [`bin/llm-local-sandbox`](bin/llm-local-sandbox) | Claude Code 를 어떻게 띄우고 가두나 |
 | 5 | [`app/src/lib/server/local-agent.ts`](app/src/lib/server/local-agent.ts) | 실행 · 턴 · 커밋 · 병합 관리 |
 | 6 | [`gate/vibe-gate.mjs`](gate/vibe-gate.mjs) | 모델 관문 · 미리 판정 |
 | 7 | [`docs/wiki/TRIED.md`](docs/wiki/TRIED.md) | 시도했다가 버린 것과 결정 |
@@ -100,7 +100,7 @@ Finder 더블클릭도 된다 — `bin/run-vibe-ai-agentd.command`(데몬) · `b
 | 폴더 | 무엇 |
 | :--- | :--- |
 | `app/` | 웹 앱 + 실행 데몬(같은 앱을 역할만 바꿔 띄운다) |
-| `bin/` | 실행기 `qwen-local` · 샌드박스 · 데몬 · 중계 클라이언트 · 더블클릭 파일 |
+| `bin/` | 실행기 `llm-local` · 샌드박스 · 데몬 · 중계 클라이언트 · 더블클릭 파일 |
 | `guard/` | Bash 명령 검사 훅과 그 시험 |
 | `gate/` | GPU 상자에서 도는 모델 관문 |
 | `relay/` | 샌드박스 밖 중계(원격 동사 · 시험 DB) |

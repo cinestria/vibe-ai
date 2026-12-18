@@ -401,7 +401,7 @@ def _decode(b64: str):
 #   닿는 길(터널 · 웹 = Access)이 있으므로 새 길을 열지 않는다. 메모리 = nvidia-smi 의 프로세스별 사용량(통합 메모리).
 BASALT_URL = "http://127.0.0.1:8091"
 OLLAMA_URL = "http://127.0.0.1:11434"
-GUARD_MODEL = "granite4.1-guardian:8b-q8_0"  # bin/qwen-local 검사 훅(guard/guard.py)이 쓰는 모델
+GUARD_MODEL = "granite4.1-guardian:8b-q8_0"  # bin/llm-local 검사 훅(guard/guard.py)이 쓰는 모델
 
 
 def _http(method: str, url: str, body: dict | None = None, timeout: float = 5.0) -> tuple[int, dict]:
@@ -461,7 +461,7 @@ def models_all():
         st = "down"
     rows.append({"id": "basalt", "label": "Qwen4 35B (Basalt)", "use": "채팅 · 로컬 에이전트 · 프롬프트 다듬기 — 요청 오면 저절로 올라감",
                  "state": st, "gb": gb(_pids_matching("bin/basalt")) if st != "down" else 0})
-    # Granite Guardian(ollama) — 로컬 에이전트 명령 검사. bin/qwen-local 이 띄운다(OLLAMA_KEEP_ALIVE 5분).
+    # Granite Guardian(ollama) — 로컬 에이전트 명령 검사. bin/llm-local 이 띄운다(OLLAMA_KEEP_ALIVE 5분).
     try:
         _, ps = _http("GET", OLLAMA_URL + "/api/ps", timeout=3)
         loaded = {m["name"]: m for m in ps.get("models", [])}
@@ -469,7 +469,7 @@ def models_all():
             m = loaded.get(name)
             rows.append({"id": f"ollama:{name}", "label": name.split(":")[0] + " (ollama)", "use": "로컬 에이전트 명령 검사 — 에이전트가 쓸 때 저절로 올라감",
                          "state": "loaded" if m else "unloaded", "gb": round((m or {}).get("size_vram", 0) / 1e9, 1)})
-    except Exception:  # noqa: BLE001 — ollama 가 꺼져 있다(로컬 에이전트가 쓸 때 bin/qwen-local 이 띄운다)
+    except Exception:  # noqa: BLE001 — ollama 가 꺼져 있다(로컬 에이전트가 쓸 때 bin/llm-local 이 띄운다)
         rows.append({"id": f"ollama:{GUARD_MODEL}", "label": GUARD_MODEL.split(":")[0] + " (ollama)", "use": "로컬 에이전트 명령 검사 — ollama 꺼짐(에이전트가 띄운다)",
                      "state": "down", "gb": 0})
     # 그림 모델 — 이 서버(Ming 은 자식 일꾼 = 따로 잰다) · 메모리가 되면 여럿이 같이 올라간다

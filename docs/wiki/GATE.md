@@ -44,7 +44,7 @@
 | ② | WireGuard 바로 `http://<gpu1 WG 주소>:18450` | 중계가 꺼져 있거나 옛 판일 때 |
 | ③ | ssh 터널 `http://127.0.0.1:18451` | 위 둘이 안 될 때 — 웹 앱이 떼어 띄운 터널(웹 앱이 다시 떠도 산다) |
 
-- 실행기(`bin/qwen-local`)와 웹 앱(`app/src/lib/server/gate.ts`)이 같은 차례로 고른다. 웹 앱은 고른 길을 30초 기억하고, 실패하면 잊고 다시 고른다.
+- 실행기(`bin/llm-local`)와 웹 앱(`app/src/lib/server/gate.ts`)이 같은 차례로 고른다. 웹 앱은 고른 길을 30초 기억하고, 실패하면 잊고 다시 고른다.
 - 🔴 모델의 Bash 는 TCP 가 전부 막혀 있어(localhost 포함) 관문에 닿지 못한다 — 관문에 말하는 것은 claude 프로세스 자신과 훅 · 웹 앱뿐이다.
 - 관문이 안 닿으면 예전 길로 내려간다 — 실행기는 서비스마다 터널, 웹 앱은 서비스마다 ssh 터널, 검사 훅은 직접 Granite.
 - `app/.env` 에 서비스 주소(`GPU1_LLM_URL` 등)가 있으면 그 주소가 관문보다 이긴다(배포본용). 맥 개발에서는 주소를 두지 않는다.
@@ -82,4 +82,4 @@
 
 형식 = [README 갱신 규칙](README.md#-갱신-규칙). 경로가 늘면 §2 표 · 닿는 길이 바뀌면 §3 · 토큰·정책 규약이 바뀌면 §4.
 
-정본 코드 경로: `gate/vibe-gate.mjs` · `hosts/gate-install` · `hosts/mac-relay` · `bin/qwen-local` · `guard/guard.py` · `app/src/lib/server/gate.ts` · `app/src/lib/server/llm-backend.ts` · `local.example/machine.json`
+정본 코드 경로: `gate/vibe-gate.mjs` · `hosts/gate-install` · `hosts/mac-relay` · `bin/llm-local` · `guard/guard.py` · `app/src/lib/server/gate.ts` · `app/src/lib/server/llm-backend.ts` · `local.example/machine.json`

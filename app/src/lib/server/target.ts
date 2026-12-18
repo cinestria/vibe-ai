@@ -6,7 +6,7 @@ import path from 'path';
  * 도구 자리 · 대상 저장소 · 대상 설정 · 데이터 폴더 해석 — vibe-ai 의 «경로 세 개»(README «구조»).
  *
  * [WHY 2026-12-11] 대상 저장소 안에서 자랄 때는 `repoRoot()` 하나가 «도구가 있는 곳»과 «모델이 일하는 곳»을 함께 뜻했다
- *   (실행기 bin/qwen-local 도, 워크트리를 만들 저장소도 같은 체크아웃). 떼어 낸 뒤로는 둘이 다르다:
+ *   (실행기 bin/llm-local 도, 워크트리를 만들 저장소도 같은 체크아웃). 떼어 낸 뒤로는 둘이 다르다:
  *   - 도구 자리(toolHome) = 이 저장소 — 실행기·검사기·중계를 «여기서» 부른다(모델의 워크트리 사본이 아니라).
  *   - 대상 저장소(targetRepo) = VIBE_AI_TARGET — 워크트리·병합·푸시·시험 DB·배포 스크립트는 «거기서».
  *   - 대상 설정(configDir) = VIBE_AI_TARGET_CONFIG(기본 <대상>/.local_llm) — 정책 settings.json · 어댑터 vibe-ai.json · 보호 경로.
@@ -29,8 +29,8 @@ import path from 'path';
 /** 이 앱이 뜬 도구 자리(app/ 의 부모). VIBE_AI_HOME 으로 덮을 수 있다. */
 export function toolHome(): string {
 	const h = path.resolve(process.env.VIBE_AI_HOME || path.resolve(process.cwd(), '..'));
-	if (!fs.existsSync(path.join(h, 'bin/qwen-local')))
-		throw new TargetUnavailable(`vibe-ai 도구 자리를 못 찾았다(${h}/bin/qwen-local 없음) — app/ 에서 띄우거나 VIBE_AI_HOME 을 준다`);
+	if (!fs.existsSync(path.join(h, 'bin/llm-local')))
+		throw new TargetUnavailable(`vibe-ai 도구 자리를 못 찾았다(${h}/bin/llm-local 없음) — app/ 에서 띄우거나 VIBE_AI_HOME 을 준다`);
 	return h;
 }
 

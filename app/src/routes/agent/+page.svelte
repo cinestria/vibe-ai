@@ -1,11 +1,11 @@
 <script lang="ts">
-	// [WHY 2026-12-06] 로컬 에이전트 — 스튜디오에서 지시하면 gpu1 로컬 모델(Basalt Qwen4)이 Claude Code(`bin/qwen-local`)로
+	// [WHY 2026-12-06] 로컬 에이전트 — 스튜디오에서 지시하면 gpu1 로컬 모델(Basalt Qwen4)이 Claude Code(`bin/llm-local`)로
 	//   실행마다 새 git 워크트리(local/<id>)에서 일하고, 끝나면 서버가 커밋·푸시한다(사용자: 「클로드에서 작업하는것 처럼」).
 	//   서버 = `#lib/server/local-agent`(설계·결정 셋은 거기 머리말). 로컬 스튜디오(vite dev) 전용.
 	//   🔑 푸시: 턴이 끝나면 local/<id> 브랜치만 푸시. main 병합·푸시 = 버튼 → 다이얼로그에서 «병합 전 검사» 한 번 → 통과하면 진행
 	//     (2026-12-07 사용자 「자동 main 병합 모드는 빼고 버튼 → 다이얼로그 검사 → 성공하면 병합 푸시」 · main 푸시 = 배포 경로).
 	//   🔑 검사기(guard.py)가 «확인»으로 판정한 명령은 여기 승인 카드로 온다 — 누를 때까지 에이전트가 멈춰 기다린다(10분 넘기면 거부).
-	//   🔑 검사 = main 병합 직전 다이얼로그에서 한 번(bin/qwen-local-check). 턴마다 도는 «턴 끝 확인 + 모델 되돌림»은 지웠다
+	//   🔑 검사 = main 병합 직전 다이얼로그에서 한 번(bin/llm-local-check). 턴마다 도는 «턴 끝 확인 + 모델 되돌림»은 지웠다
 	//     (2026-12-07 사용자 「사람이랑 AI 가 작업할 땐 거의 못 쓴다 — 삭제」). 실행마다 전용 시험 DB(LOCAL_PG_URL).
 	//   사건 = 서버 NDJSON(user · init · text · think · tool · tool_result · approval · approval_done · commit · push · merged · result · status · log · error
 	//     · check_start · check · hold · deploy_proposal · deploy_start · deploy_log · deploy_done · deploy_reject · usage · queued · unqueued · queue_cleared).
@@ -596,7 +596,7 @@
 			const r = await fetch('/api/agent/runs', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				// [WHY 2026-12-09] 헤더의 모델·생각·인터넷·한국어 고정 = 공용 설정(#lib/llm-prefs) — 서버가 bin/qwen-local 환경변수로 넘긴다.
+				// [WHY 2026-12-09] 헤더의 모델·생각·인터넷·한국어 고정 = 공용 설정(#lib/llm-prefs) — 서버가 bin/llm-local 환경변수로 넘긴다.
 				body: JSON.stringify({
 					prompt: p,
 					images: refs,
