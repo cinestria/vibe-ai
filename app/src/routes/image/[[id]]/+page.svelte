@@ -182,7 +182,8 @@
 		jobs = jobs.filter((j) => j.key !== key || j.state === 'run');
 	}
 
-	const loadedNames = (st: Status) => st.loaded_models ?? (st.active ? [st.active] : []);
+	// [WHY 2026-12-18] 같은 서버가 영상 모델(video · Video 탭)도 올린다 — 그림 모델만 센다(모르는 이름은 imageModelInfo 가 Qwen 으로 보여 준다).
+	const loadedNames = (st: Status) => (st.loaded_models ?? (st.active ? [st.active] : [])).filter(isImageModel);
 
 	// [WHY 2026-12-09] 사용자 «이미지 리스트를 한 줄로 · 아이템을 더 크게» — 목록 = 가로로 흐르는 한 줄(168px 칸).
 	//   세로 휠은 가로 스크롤로 바꾼다(트랙패드 가로 밀기는 그대로) · 보는 그림이 바뀌면 그 칸이 보이게 줄을 민다.
@@ -392,7 +393,7 @@
 				<span class="dot wait"></span> {hostName('gpu1')} 연결 중… (ssh 터널 · 몇 초)
 			{:else}
 				<span class="dot ok"></span>
-				{#if status.loading}{imageModelInfo(status.loading_model ?? undefined).short} 올리는 중…{:else if status.busy}<span class="hot">{imageModelInfo(status.active ?? undefined).short} 그리는 중</span>{:else if status.loaded}<span class="hot">{loadedNames(status).map((x) => imageModelInfo(x).short).join('·')} 메모리에 올라감</span>{#if !loadedNames(status).includes(model)} · {mi.short} 는 첫 장에 로딩 {mi.load}{/if}{:else}대기 · 첫 장에 {mi.short} 로딩 {mi.load}{/if}
+				{#if status.loading && status.loading_model === 'video'}영상 모델 띄우는 중(Video 탭)…{:else if status.loading}{imageModelInfo(status.loading_model ?? undefined).short} 올리는 중…{:else if status.busy && status.active === 'video'}<span class="hot">영상 만드는 중(Video 탭)</span> — 끝나면 그림 차례{:else if status.busy}<span class="hot">{imageModelInfo(status.active ?? undefined).short} 그리는 중</span>{:else if loadedNames(status).length}<span class="hot">{loadedNames(status).map((x) => imageModelInfo(x).short).join('·')} 메모리에 올라감</span>{#if !loadedNames(status).includes(model)} · {mi.short} 는 첫 장에 로딩 {mi.load}{/if}{:else}대기 · 첫 장에 {mi.short} 로딩 {mi.load}{/if}
 			{/if}
 		</div>
 

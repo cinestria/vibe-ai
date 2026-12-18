@@ -63,6 +63,17 @@
 | 유튜브 | «인터넷»이 켜져 있으면 `youtube_transcript`(대본) · `youtube_frames`(한눈에 보기 · `times` = 고른 시각을 크게) 도구도 준다 — 웹 앱 서버가 `bin/yt-transcript` · `bin/yt-frames` 를 돌린다(아래 «유튜브 분석»). 그림은 그 회차 도구 결과 뒤에 user 메시지(image_url)로 붙는다 · 화면의 도구 줄 = 🎬 대본 · 🎞 화면 (`#lib/server/llm-youtube-tool.ts`) |
 | 화면 썸네일 | `youtube_frames` 가 뽑은 그림은 첨부와 같은 저장소(`uploads/`)에 남기고 도구 사건(`tool_done.shots` = `upload:<name>` · 이름표 «0:15» · «한눈에 보기 1»)으로 화면에 보낸다 — 답 위에 썸네일 줄, 누르면 그림 창(`ImageViewer.svelte`): «브라우저에 맞춤»(창 크기에 맞춰 키우거나 줄임) ↔ «원본 크기»(픽셀 그대로 · 스크롤) · ‹ › 와 ← → 로 넘김 · 그림을 한 번 더 누르기 · Esc · 바깥 누르기 = 닫기. 대화 기록엔 이름 · 이름표만 남아 다시 열어도 보인다 |
 
+## 웹 앱 `/video`(Video 탭) — 영상 생성
+
+| 하는 일 | 어떻게 도나 |
+| :--- | :--- |
+| 모델 | gpu1 MiniMax-H3 FL2VA(글 · 첫 프레임 그림 → 소리 붙은 영상 · 24fps) — 그림 서버(:8093)가 «AI 모델» `image:video` 로 ComfyUI(`~/ComfyUI` · 별도 venv · 127.0.0.1:8188)를 **자식으로** 띄운다. 고정 서비스가 아니다: 첫 편 · Machines «올리기» = 띄우기, «내리기» · 5분 유휴 = 끄기. 설치 = `hosts/image/comfy-video-setup.sh`(gpu1 에서) · 서버 반영 = `hosts/image-sync` |
+| 고르기 | 비율(16:9 · 9:16 · 1:1 · 4:3 · 3:4 · 21:9) · 화질(480p = 짧은 변 480 · 768p = H3 기본) · 길이 1~15초(프레임 = 24fps 를 17k+5 격자로 올림 · 학습 범위 5~15초) · 단계(기본 20) 또는 turbo(8단계 증류 LoRA) · LoRA(gpu1 `~/ComfyUI/models/loras/*.safetensors` 목록 · 강도) · 시드 · 첫 프레임 그림(붙여넣기 · 끌어놓기 · 4.2MB 까지) |
+| 잡 | «영상 만들기» = 잡 넣기(`POST /api/video/generate` → gpu1 `/video/generate` 가 id 를 바로 준다 · gpu1 이 그림과 같은 줄(한 번에 하나)에 세운다). 화면이 3초마다 `POST /api/video/jobs/<id>`(넣을 때의 설정을 같이 보냄)로 묻고, 끝난 잡을 처음 물은 요청이 mp4 를 받아 저장한 뒤 gpu1 쪽 잡을 지운다. 잡 목록은 브라우저 localStorage — 새로고침 · 탭을 닫았다 열어도 이어서 가져온다(gpu1 은 끝난 잡을 1시간 둔다 · 그림 서버를 재시작하면 잡은 사라진다). 카드 ✕ = 기다리는 잡 빼기 · 그리는 잡 멈추기(ComfyUI interrupt) |
+| 저장 · 주소 | 저장소 `videos/`(R2, 없으면 데이터 폴더) — `<시각>-<시드>.mp4` + 같은 이름 `.json`(설정 · 걸린 시간). 주소 = `/video/<파일 이름>` · 파일 = `/api/video/file/<name>`(Range 206 — 넘겨 보기) |
+| 메모리 | 올리기 문턱 = 가용 45GB · 편마다 «가중치가 아직 없으면 40GB + 6GB + 0.12GB/(MP·프레임)» 어림 — 모자라면 다른 그림 모델부터 내리고, 그래도 모자라면 503. 실측 = 아래 OPERATIONS «그림 · 영상» |
+| 상태 줄 | Image 탭 상태 줄은 영상이 줄을 잡고 있으면 «영상 만드는 중(Video 탭)»으로 보인다(그림 모델 이름으로 세지 않는다) |
+
 ## 웹 앱 `/machines`(Machines 탭) — 머신 상태
 
 | 하는 일 | 어떻게 도나 |
@@ -195,6 +206,7 @@ bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 
 | 무엇이 바뀌면 | 어느 절을 고치나 |
 | :--- | :--- |
 | `/agent` 화면 · 버튼 · 다이얼로그 | Code 탭 표 — `app/src/lib/server/local-agent*.ts` · `app/src/routes/agent/+page.svelte` |
+| `/video` 화면 · 영상 잡 | Video 탭 표 — `app/src/routes/video/` · `app/src/routes/api/video/` · `#lib/server/video-backend.ts` · `hosts/image/qwen-image-server.py` 의 `/video/*` |
 | `/llm` 화면 | Chat 탭 표 — `app/src/routes/llm/+page.svelte` · `app/src/lib/components/Chat*.svelte` · `app/src/lib/llm-*.ts` |
 | 런처 env · CLI 동작 | 터미널 CLI 절 — `bin/qwen-local` · `bin/qwen-local-task` 머리말 |
 | 연속 실행 규칙 | 웹 앱 표 연속 실행 행 — `local-agent-auto.ts` |

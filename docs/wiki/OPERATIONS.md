@@ -106,11 +106,18 @@ CLI `bin/qwen-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/
 | 프로토콜 | Anthropic `/v1/messages` 를 oMLX 가 직접 받는다(thinking · text 블록 · usage). 모르는 모델 이름(haiku 등)은 기본 모델로(`model_fallback`) |
 | 함정 | oMLX 가 프롬프트를 거부하면(400) Claude Code 는 `unrecognized_model` 한 줄만 남긴다 — 원인은 `<state_dir>/mac-llm/server.log` 의 `Preflight rejected` |
 
-## 그림
+## 그림 · 영상
 
 올리기 전 `MemAvailable ≥ need_gb` · 장마다 `≥ 3GB + 1.5GB/MP` — 아니면 503(같은 호스트 배치 잡의 OOM 이 그림 한 장보다
 비싸다). 가용이 충분하면 여러 모델이 같이 살고, 모자라면 오래 안 쓴 것부터 내리며, 유휴 내림은 모델마다.
-그리기는 한 번에 한 장.
+그리기는 한 번에 한 장 — 영상 한 편도 같은 줄이다.
+
+영상(`image:video`) = 그림 서버의 자식 ComfyUI(Ming 일꾼과 같은 모양 · 같은 유닛 cgroup — 유닛을 재시작하면 같이 죽는다).
+파일 = Comfy-Org/MiniMax-H3 의 ComfyUI 묶음: 가지친 FL2VA DiT int8_convrot 21GB · Qwen3-VL 텍스트 인코더 nvfp4 15.7GB ·
+영상 VAE int8 · 소리 VAE · turbo 8-step LoRA(≈ 42GB). torch = cu130(aarch64). ComfyUI 의 Triton 은 첫 실행에 gcc 로 도우미를
+빌드하며 `Python.h` 를 찾는다 ⇒ gpu1 에 `python3.12-dev` 가 있어야 한다(없으면 텍스트 인코더 단계에서 `CalledProcessError`).
+실측(2026-12-18): 864×480 · 56프레임 · 18단계 = 100초 · 정점 38GB(가용 111 → 74GB) · turbo 8단계 = 62초 · 띄우기 4초(가중치는 첫 편에 적재).
+⚖ MiniMax H3 Community License. 같은 포트(8188)에 다른 ComfyUI 가 떠 있으면 올리기를 거절한다.
 
 ## 배포본
 
@@ -139,7 +146,7 @@ gpu1 서비스 = Cloudflare Access 뒤(서비스 토큰) · 그림·대화 = R2(
 | 호스트 이름 · 주소 · 유닛 이름 | 문서가 아니라 `~/.config/vibe-ai/machine.json`(견본 `local.example/machine.json`) |
 | 관문 포트 · 길 | 맥 ↔ 원격 경로 절 + GATE |
 | 맥 예비(인자 · 유휴 · 실측) | 맥 예비 호스트 절 — `hosts/mac-llm` 머리말 |
-| 그림 · 배포본 운영 | 그림 · 배포본 절 |
+| 그림 · 영상 · 배포본 운영 | 그림 · 영상 · 배포본 절 |
 | 실행 폴더 구조(sandbox/<id> · 권한) | 실행 폴더 구조 절 — `app/src/lib/server/local-agent-paths.ts` |
 
 정본 코드 경로: `hosts/lib/basalt-args.sh` · `hosts/gpu1-services-install` · `hosts/gpu2-llm-install` ·

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// vibe-ai 앱 껍데기 — 머리 줄(메뉴 · 테마) + 화면 하나. 화면(/agent · /llm · /image · /machines · /wiki)은 높이 100% 로 채운다.
+	// vibe-ai 앱 껍데기 — 머리 줄(메뉴 · 테마) + 화면 하나. 화면(/agent · /llm · /image · /video · /machines · /wiki)은 높이 100% 로 채운다.
 	// [WHY 2026-12-12] 대상 저장소 고름을 머리줄에서 뺐다 — «너무 멀어서 인지가 힘들다»(사용자) ⇒ Code(/agent) 사이드바 맨 위(TargetPicker).
 	import '../app.css';
 	import { page } from '$app/state';
@@ -11,6 +11,7 @@
 		{ href: '/agent', label: 'Code', prefix: ['/agent'] },
 		{ href: '/llm', label: 'Chat', prefix: ['/llm'] },
 		{ href: '/image', label: 'Image', prefix: ['/image'] },
+		{ href: '/video', label: 'Video', prefix: ['/video'] },
 		{ href: '/machines', label: 'Machines', prefix: ['/machines'] },
 		{ href: '/wiki', label: 'Wiki', prefix: ['/wiki'] }
 	];

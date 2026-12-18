@@ -5,6 +5,10 @@
   모델 선택해서 생성». 요청의 model 로 고른다(없으면 qwen = 옛 스튜디오 호환).
   qwen = Qwen-Image-2.1-Turbo(7B 생성부 · 8 단계 · 편집 참조 ≤10) · h3 = MiniMax-H3-Image(33B DiT · 6 단계 · 편집 참조 ≤16) ·
   ming = Ming-Image-0.2-Design(6B DiT · 12 단계 · 디자인·글자 · 편집 없음 — 별도 venv 일꾼 ming-image-worker.py 를 띄워 넘긴다).
+[WHY 2026-12-18] 사용자 «고정 서비스로 띄우지 말고 머신 쪽 AI 모델 리스트에 추가 · Video 탭에서 영상 생성» ⇒ video = MiniMax-H3 영상 판
+  (FL2VA · 글/첫·끝 프레임 → 소리 붙은 영상)을 ComfyUI(~/ComfyUI · 별도 venv)로 돌린다. ComfyUI 는 Ming 일꾼처럼 이 서버의 자식이다 —
+  «AI 모델»에서 올리기 = ComfyUI 띄우기 · 내리기 = 끄기 · 유휴 IDLE_UNLOAD 뒤 저절로 내려간다. 한 편에 수 분 ⇒ /video/* 는 잡(id)으로 받고
+  화면이 상태를 물어 온다(/video/jobs/<id> → 끝나면 /file 로 mp4). 설치 = hosts/image/comfy-video-setup.sh.
 🔑 메모리: gpu1 은 배치 잡·Basalt 와 통합 메모리 121GB 를 나눠 쓴다 ⇒ ① 다른 모델을 부르면 가용 메모리가 그 모델의 need_gb 이상일 때만
   지금 것을 둔 채 같이 올리고, 모자라면 다른 그림 모델을 오래 안 쓴 것부터 내려 자리를 만든다(사용자 2026-12-09 «메모리가 충분하면 기존
   모델을 내리지 말고») ② 처음 요청에 올리고 모델마다 유휴 IDLE_UNLOAD 초 뒤 내린다 ③ 다른 그림 모델을 다 내려도 모자라면 503 으로
@@ -40,7 +44,7 @@ import urllib.request
 os.environ.setdefault("TORCH_DISABLE_NATIVE_JIT", "1")
 
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 import uvicorn
 
@@ -50,6 +54,18 @@ MING_PY = os.path.expanduser("~/ming-venv/bin/python")
 # [WHY 2026-12-10] 배치 이름 = 저장소 이름(`ming-image-worker.py`) — 다르면 `bin/audit-script-anchors` 가 «없는 경로»로 배포를 막는다.
 MING_WORKER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ming-image-worker.py")
 MING_PORT = 8094
+COMFY_DIR = os.path.expanduser(os.environ.get("COMFY_DIR", "~/ComfyUI"))
+COMFY_PY = os.path.join(COMFY_DIR, ".venv", "bin", "python")
+COMFY_PORT = 8188
+COMFY_URL = f"http://127.0.0.1:{COMFY_PORT}"
+# 영상 판 파일(ComfyUI/models/ 아래 · Comfy-Org/MiniMax-H3 의 ComfyUI 묶음 — 공식 T2V 템플릿과 같은 고름)
+VIDEO_FILES = {
+    "dit": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",  # 21GB · AdaLN 가지를 뺀 추론용
+    "te": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",  # 15.7GB
+    "vvae": "minimax_h3_video_vae_int8_convrot.safetensors",
+    "avae": "minimax_h3_audio_vae_fp32.safetensors",
+    "turbo": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",  # 켜면 8 단계
+}
 PORT = int(os.environ.get("QWEN_IMAGE_PORT", "8093"))
 IDLE_UNLOAD = int(os.environ.get("QWEN_IMAGE_IDLE_UNLOAD", "300"))
 # [WHY 2026-12-09] 사용자 «QHD(2560×1440)·DQHD(5120×1440) 포맷도» ⇒ 긴 변 상한 2560 → 5120. 대신 넓이 상한을 DQHD(7.4MP)로 둔다 —
@@ -62,7 +78,10 @@ MODELS = {
     "qwen": {"label": "Qwen-Image 2.1 Turbo", "max_refs": 10, "need_gb": 40},
     "h3": {"label": "MiniMax-H3-Image", "max_refs": 16, "need_gb": 70},
     "ming": {"label": "Ming-Image 0.2 Design", "max_refs": 0, "need_gb": 62},  # 1024² 정점 55GB(실측)
+    # 가중치는 첫 편에 올라간다(띄우기만 하면 ~1GB) — 864×480·2초 한 편 정점 38GB(실측 2026-12-18) + 여유
+    "video": {"label": "MiniMax-H3 Video (ComfyUI)", "max_refs": 0, "need_gb": 45},
 }
+CHILD = ("ming", "video")  # 자식 프로세스로 도는 모델 — 크기 = 그 pid 의 GPU 사용량 · 내리기 = 프로세스 끄기
 
 app = FastAPI()
 _lock = threading.Lock()  # 한 번에 한 장 — GPU 하나를 두 요청이 나눠 쓰면 둘 다 느려지고 메모리가 두 배가 된다
@@ -232,13 +251,45 @@ def _start_ming():
     raise RuntimeError("Ming 일꾼이 60초 안에 응답하지 않았다")
 
 
+def _start_comfy():
+    """ComfyUI 를 이 서버의 자식으로 띄운다(127.0.0.1 만) — 가중치는 첫 편을 그릴 때 ComfyUI 가 올린다."""
+    if not os.path.exists(COMFY_PY):
+        raise RuntimeError(f"ComfyUI 가 없다({COMFY_PY}) — hosts/image/comfy-video-setup.sh 로 설치")
+    code, _ = _http("GET", COMFY_URL + "/system_stats", timeout=2) if _port_open(COMFY_PORT) else (0, {})
+    if code == 200:
+        raise RuntimeError(f"{COMFY_PORT} 에 이미 다른 ComfyUI 가 떠 있다 — 그것을 끄고 다시(이 서버가 띄운 것만 내릴 수 있다)")
+    # [WHY 2026-12-18] 위 TORCH_DISABLE_NATIVE_JIT 는 이 서버용이다 — ComfyUI 는 그것 없이 시험했다(Triton 이 Python.h 를 쓰므로 gpu1 에 python3.12-dev 를 깔았다).
+    env = {k: v for k, v in os.environ.items() if k != "TORCH_DISABLE_NATIVE_JIT"}
+    p = subprocess.Popen([COMFY_PY, "main.py", "--listen", "127.0.0.1", "--port", str(COMFY_PORT)], cwd=COMFY_DIR, env=env)
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        if p.poll() is not None:
+            raise RuntimeError(f"ComfyUI 가 바로 죽었다(exit {p.returncode}) — journalctl --user -u {_unit_name()}")
+        try:
+            if _http("GET", COMFY_URL + "/system_stats", timeout=2)[0] == 200:
+                return p
+        except Exception:  # noqa: BLE001 — 아직 안 떴다
+            pass
+        time.sleep(1)
+    p.kill()
+    raise RuntimeError("ComfyUI 가 120초 안에 응답하지 않았다")
+
+
+def _port_open(port: int) -> bool:
+    import socket
+
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def _unload(model: str):
     """model 하나를 내린다(없으면 아무것도 안 한다). _lock 안에서만 부른다."""
     global _active
     p = _pipes.pop(model, None)
     if p is None:
         return
-    if model == "ming":
+    if model in CHILD:
         p.terminate()
         try:
             p.wait(30)
@@ -287,6 +338,8 @@ def _ensure(model: str):
             p = QwenImage21Pipeline.from_pretrained(QWEN_DIR, dtype=torch.bfloat16).to("cuda")
         elif model == "h3":
             p = _load_h3()
+        elif model == "video":
+            p = _start_comfy()
         else:
             p = _start_ming()
         _pipes[model] = p
@@ -414,8 +467,10 @@ def models_all():
     # 그림 모델 — 이 서버(Ming 은 자식 일꾼 = 따로 잰다) · 메모리가 되면 여럿이 같이 올라간다
     for k, v in MODELS.items():
         st = "loading" if _loading == k else "loaded" if k in _pipes else "unloaded"
-        size = (gb([_pipes[k].pid]) if k == "ming" else _gb.get(k, 0)) if st == "loaded" else 0
-        rows.append({"id": f"image:{k}", "label": v["label"], "use": f"그림(가용 {v['need_gb']}GB 면 다른 그림 모델과 같이 · 모자라면 오래 안 쓴 것부터 내림)",
+        size = (gb([_pipes[k].pid]) if k in CHILD else _gb.get(k, 0)) if st == "loaded" else 0
+        use = (f"영상 — Video 탭(ComfyUI · 가중치는 첫 편에 올라감 · 가용 {v['need_gb']}GB 필요 · {IDLE_UNLOAD // 60}분 쉬면 저절로 내려감)" if k == "video"
+               else f"그림(가용 {v['need_gb']}GB 면 다른 그림 모델과 같이 · 모자라면 오래 안 쓴 것부터 내림)")
+        rows.append({"id": f"image:{k}", "label": v["label"], "use": use,
                      "state": st, "gb": size, "need_gb": v["need_gb"]})
     with open("/proc/meminfo") as f:
         total = next(int(l.split()[1]) for l in f if l.startswith("MemTotal:")) / 1024 / 1024
@@ -423,7 +478,7 @@ def models_all():
 
 
 class CtlReq(BaseModel):
-    id: str = Field(pattern=r"^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming))$")
+    id: str = Field(pattern=r"^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$")
     action: str = Field(pattern="^(load|unload)$")
 
 
@@ -473,7 +528,7 @@ def models_control(req: CtlReq):
         need, avail = MODELS[model]["need_gb"], _mem_available_gb()
         # 다른 그림 모델을 내리면 돌아오는 만큼은 더해서 본다(_ensure 가 모자라면 내린다)
         gpu = _gpu_gb_by_pid()
-        freed = sum(gpu.get(p.pid, 0) if m == "ming" else _gb.get(m, 0) for m, p in _pipes.items())
+        freed = sum(gpu.get(p.pid, 0) if m in CHILD else _gb.get(m, 0) for m, p in _pipes.items())
         if avail + freed < need:
             raise HTTPException(503, f"메모리 부족: {MODELS[model]['label']} 은 가용 {need}GB 가 필요한데 지금 {avail + freed:.0f}GB — 다른 모델을 먼저 내려라")
     threading.Thread(target=_bg_load, args=(model,), daemon=True).start()
@@ -586,6 +641,240 @@ def generate(req: GenReq):
         "load_ms": int((t1 - t0) * 1000),
         "gen_ms": int((t2 - t1) * 1000),
     }
+
+
+# ── 영상(MiniMax-H3 FL2VA · ComfyUI) ──────────────────────────────────────────────────────────────
+# [WHY 2026-12-18] 위 머리말 «video». 한 편에 수 분(864×480·2초 = 100초 실측) — 요청을 붙잡지 않고 잡 id 를 바로 돌려준다.
+#   잡은 이 프로세스 메모리에만 있다(서버를 재시작하면 사라진다 · 끝난 mp4 는 스튜디오가 가져가 저장한 뒤 지운다).
+#   그리기는 그림과 같은 _lock 하나로 줄 선다(GPU 하나 · 통합 메모리).
+VIDEO_SHORT = {"480p": 480, "768p": 768}  # 짧은 변 — 768p = H3 기본
+VIDEO_ASPECT = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0, "4:3": 4 / 3, "3:4": 3 / 4, "21:9": 21 / 9}
+_vjobs: dict[str, dict] = {}
+_vseq = 0
+
+
+class VideoReq(BaseModel):
+    prompt: str = Field(min_length=1, max_length=20000)
+    aspect: str = Field(default="16:9", pattern=r"^(16:9|9:16|1:1|4:3|3:4|21:9)$")
+    quality: str = Field(default="480p", pattern="^(480p|768p)$")
+    seconds: float = Field(default=5, ge=1, le=15)  # 학습 범위 ≈ 5~15초(124~362 프레임) — 짧으면 시험용
+    steps: int = Field(default=20, ge=4, le=50)
+    turbo: bool = False  # 8 단계 증류 LoRA(steps 무시)
+    lora: str | None = Field(default=None, max_length=200)
+    lora_strength: float = Field(default=0.8, ge=0, le=2)
+    seed: int | None = None
+    first_frame: str | None = None  # base64 그림(data: 접두어 허용) — 있으면 그 그림에서 시작하는 영상
+
+
+def _video_size(aspect: str, quality: str) -> tuple[int, int]:
+    s, r = VIDEO_SHORT[quality], VIDEO_ASPECT[aspect]
+    long_ = max(s, round(s * max(r, 1 / r) / 32) * 32)
+    return (long_, s) if r >= 1 else (s, long_)
+
+
+def _video_frames(seconds: float) -> int:
+    # 공식 템플릿 식 — 24fps 프레임 수를 모델 격자(17k+5)로 올린다
+    n = max(5, round(seconds * 24))
+    return n + (5 - n % 17) % 17
+
+
+def _video_loras() -> list[str]:
+    d = os.path.join(COMFY_DIR, "models", "loras")
+    try:
+        return sorted(f for f in os.listdir(d) if f.endswith(".safetensors") and f != VIDEO_FILES["turbo"])
+    except OSError:
+        return []
+
+
+def _video_workflow(r: VideoReq, w: int, h: int, frames: int, seed: int, prefix: str, first: str | None) -> dict:
+    """공식 T2V 템플릿(Comfy-Org/workflow_templates benchmarks/video_minimax_h3_t2v.json)의 노드를 그대로 — 스위치 노드만 걷었다."""
+    model = ["unet", 0]
+    wf: dict = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": VIDEO_FILES["dit"], "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": VIDEO_FILES["te"], "type": "minimax", "device": "default"}},
+        "vvae": {"class_type": "VAELoader", "inputs": {"vae_name": VIDEO_FILES["vvae"]}},
+        "avae": {"class_type": "VAELoader", "inputs": {"vae_name": VIDEO_FILES["avae"]}},
+    }
+    if r.turbo:
+        wf["turbo"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": VIDEO_FILES["turbo"], "strength_model": 1, "model": model}}
+        model = ["turbo", 0]
+    if r.lora:
+        wf["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": r.lora, "strength_model": r.lora_strength, "model": model}}
+        model = ["lora", 0]
+    cond = {"prompt": r.prompt, "width": w, "height": h, "length": frames, "clip": ["clip", 0], "vae": ["vvae", 0]}
+    if first:
+        wf["first"] = {"class_type": "LoadImage", "inputs": {"image": first}}
+        cond["first_frame"] = ["first", 0]
+    wf.update({
+        "cond": {"class_type": "MiniMaxH3ImageToVideo", "inputs": cond},
+        "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
+        "sched": {"class_type": "BasicScheduler", "inputs": {"scheduler": "simple", "steps": 8 if r.turbo else r.steps, "denoise": 1, "model": model}},
+        "guider": {"class_type": "BasicGuider", "inputs": {"model": model, "conditioning": ["cond", 0]}},
+        "run": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["noise", 0], "guider": ["guider", 0], "sampler": ["sampler", 0],
+                                                                  "sigmas": ["sched", 0], "latent_image": ["cond", 1]}},
+        "vdec": {"class_type": "VAEDecode", "inputs": {"samples": ["run", 0], "vae": ["vvae", 0]}},
+        "adec": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["run", 0], "vae": ["avae", 0]}},
+        "mk": {"class_type": "CreateVideo", "inputs": {"fps": 24, "bit_depth": 8, "color_space": "sRGB", "codec": "none",
+                                                       "images": ["vdec", 0], "audio": ["adec", 0]}},
+        "save": {"class_type": "SaveVideo", "inputs": {"filename_prefix": prefix, "format": "auto", "format.codec": "auto", "codec": "auto",
+                                                       "video": ["mk", 0]}},
+    })
+    return wf
+
+
+def _video_run_need_gb(w: int, h: int, frames: int) -> float:
+    """한 편에 더 드는 메모리 어림 — 가중치가 아직 안 올라갔으면(ComfyUI pid < 20GB) 가중치 40GB 를 더한다.
+    활성값 = 6GB + 0.12GB/(MP·프레임) — 864×480·56프레임 정점 38GB(실측)를 넉넉히 덮는 어림이다."""
+    p = _pipes.get("video")
+    resident = p is not None and _gpu_gb_by_pid().get(p.pid, 0) >= 20
+    return (0 if resident else 40) + 6 + 0.12 * w * h / 1e6 * frames
+
+
+def _video_job(jid: str, r: VideoReq, first_png: bytes | None):
+    global _busy, _active
+    j = _vjobs[jid]
+    first_path = None
+    with _lock:
+        if j["state"] == "cancelled":
+            return
+        _busy, _active = True, "video"
+        try:
+            j["state"], t0 = "loading", time.time()
+            if "video" in _pipes and _pipes["video"].poll() is not None:  # 지난번에 죽은 ComfyUI — 자리만 치우고 다시 띄운다
+                _pipes.pop("video")
+            _ensure("video")
+            w, h, frames = j["width"], j["height"], j["frames"]
+            need = _video_run_need_gb(w, h, frames)
+            avail = _evict_until(need, "video")
+            if avail < need:
+                raise HTTPException(503, f"메모리 부족: {w}×{h}·{frames}프레임에 가용 {need:.0f}GB 가 필요한데 지금 {avail:.0f}GB "
+                                         "(배치 잡·Basalt 가 쓰는 중) — 짧게·작게 하거나 «AI 모델»에서 다른 모델을 내려라")
+            t1 = time.time()
+            j.update(state="running", load_ms=int((t1 - t0) * 1000), run_at=t1)
+            first = None
+            if first_png:
+                first = f"vibe-{jid}.png"
+                first_path = os.path.join(COMFY_DIR, "input", first)
+                os.makedirs(os.path.dirname(first_path), exist_ok=True)
+                with open(first_path, "wb") as f:
+                    f.write(first_png)
+            wf = _video_workflow(r, w, h, frames, j["seed"], f"vibe/{jid}", first)
+            code, res = _http("POST", COMFY_URL + "/prompt", {"prompt": wf, "client_id": "vibe-ai"}, timeout=30)
+            if code != 200 or "prompt_id" not in res:
+                raise RuntimeError(f"ComfyUI 가 워크플로를 받지 않았다({code}): {json.dumps(res, ensure_ascii=False)[:600]}")
+            pid = j["comfy_id"] = res["prompt_id"]
+            while True:
+                time.sleep(2)
+                _, hist = _http("GET", f"{COMFY_URL}/history/{pid}", timeout=10)
+                item = hist.get(pid)
+                if not item or not item.get("status", {}).get("completed") and item.get("status", {}).get("status_str") != "error":
+                    if _pipes.get("video") is None or _pipes["video"].poll() is not None:
+                        raise RuntimeError("ComfyUI 가 그리는 중에 죽었다 — 메모리 부족일 수 있다")
+                    continue
+                st = item["status"]
+                if st.get("status_str") == "error":
+                    msg = next((m[1] for m in st.get("messages", []) if m[0] == "execution_error"), {})
+                    if j["state"] == "cancelled" or any(m[0] == "execution_interrupted" for m in st.get("messages", [])):
+                        raise RuntimeError("멈췄다")
+                    raise RuntimeError(f"{msg.get('node_type', '?')}: {str(msg.get('exception_message', '알 수 없는 오류')).strip()[:600]}")
+                out = next((o for o in item.get("outputs", {}).values() if o.get("images")), None)
+                if not out:
+                    raise RuntimeError("ComfyUI 가 영상 파일을 내지 않았다")
+                f = out["images"][0]
+                path = os.path.join(COMFY_DIR, "output", f.get("subfolder", ""), f["filename"])
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                os.remove(path)  # 결과는 스튜디오 저장소에 남는다 — gpu1 에 쌓아 두지 않는다
+                j.update(state="done", video=data, gen_ms=int((time.time() - t1) * 1000), done_at=time.time())
+                print(f"video {jid} done {w}x{h}·{frames}f in {time.time() - t1:.0f}s · 가용 {_mem_available_gb():.0f}GB", flush=True)
+                return
+        except HTTPException as e:
+            j.update(state="error", error=str(e.detail), done_at=time.time())
+        except Exception as e:  # noqa: BLE001 — 화면이 사유를 읽는다
+            import traceback
+
+            traceback.print_exc()
+            j.update(state="cancelled" if j["state"] == "cancelled" else "error", error=f"{str(e).strip()[:800]}", done_at=time.time())
+        finally:
+            if first_path and os.path.exists(first_path):
+                os.remove(first_path)
+            _busy = False
+            _last_used["video"] = time.time()
+
+
+def _sweep_vjobs():
+    # 끝난 지 1시간 지난 잡은 버린다(스튜디오가 가져가지 않은 mp4 가 메모리에 남지 않게)
+    for k in [k for k, v in _vjobs.items() if v.get("done_at") and time.time() - v["done_at"] > 3600]:
+        _vjobs.pop(k, None)
+
+
+@app.get("/video/loras")
+def video_loras():
+    return {"loras": _video_loras(), "turbo": os.path.exists(os.path.join(COMFY_DIR, "models", "loras", VIDEO_FILES["turbo"])),
+            "installed": os.path.exists(COMFY_PY)}
+
+
+@app.post("/video/generate")
+def video_generate(r: VideoReq):
+    global _vseq
+    if not os.path.exists(COMFY_PY):
+        raise HTTPException(503, "ComfyUI 가 없다 — hosts/image/comfy-video-setup.sh 로 설치")
+    if r.lora and r.lora not in _video_loras():
+        raise HTTPException(400, f"없는 LoRA: {r.lora}")
+    first_png = None
+    if r.first_frame:
+        try:
+            buf = io.BytesIO()
+            _decode(r.first_frame).convert("RGB").save(buf, format="PNG")
+            first_png = buf.getvalue()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, f"첫 프레임 그림을 읽지 못했다: {e}") from e
+    _sweep_vjobs()
+    _vseq += 1
+    jid = f"{int(time.time())}-{_vseq}"
+    w, h = _video_size(r.aspect, r.quality)
+    seed = r.seed if r.seed is not None else int(time.time() * 1000) % 2**31
+    _vjobs[jid] = {"state": "queued", "queued_at": time.time(), "width": w, "height": h, "frames": _video_frames(r.seconds), "seed": seed}
+    threading.Thread(target=_video_job, args=(jid, r, first_png), daemon=True).start()
+    return {"id": jid, **_vjob_view(jid)}
+
+
+def _vjob_view(jid: str) -> dict:
+    j = _vjobs[jid]
+    return {k: j[k] for k in ("state", "width", "height", "frames", "seed", "error", "load_ms", "gen_ms", "queued_at", "run_at") if k in j}
+
+
+@app.get("/video/jobs/{jid}")
+def video_job(jid: str):
+    if jid not in _vjobs:
+        raise HTTPException(404, "그 잡이 없다(서버가 재시작됐거나 이미 가져갔다)")
+    return _vjob_view(jid)
+
+
+@app.get("/video/jobs/{jid}/file")
+def video_file(jid: str):
+    j = _vjobs.get(jid)
+    if not j or j.get("state") != "done":
+        raise HTTPException(404, "아직 영상이 없다")
+    return Response(content=j["video"], media_type="video/mp4")
+
+
+@app.delete("/video/jobs/{jid}")
+def video_drop(jid: str):
+    """가져간 뒤 지우기 · 기다리는 잡 빼기 · 그리는 잡 멈추기."""
+    j = _vjobs.get(jid)
+    if not j:
+        return {"ok": True}
+    if j["state"] in ("queued", "loading"):
+        j["state"] = "cancelled"
+        j["done_at"] = time.time()
+    elif j["state"] == "running":
+        j["state"] = "cancelled"
+        _http("POST", COMFY_URL + "/interrupt", {}, timeout=5)
+    else:
+        _vjobs.pop(jid, None)
+    return {"ok": True}
 
 
 if __name__ == "__main__":
