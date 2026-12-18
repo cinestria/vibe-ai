@@ -12,14 +12,14 @@ import * as env from '$app/env/private' // [WHY 2026-12-11] SvelteKit 3 — 선�
  * [WHY 2026-12-09] 사용자 «웹(Vercel)에 올리고 싶다» → 저장소 R2(사용자 선택: 꺼내 보는 트래픽 무료 · 기본 비공개 · S3 표준).
  *   Vercel 함수에는 남는 디스크가 없어 맥 디스크(데이터 폴더)에 쓰던 그림·대화가 웹에서는 사라진다.
  *   R2 env 넷(`R2_ACCOUNT_ID` · `R2_ACCESS_KEY_ID` · `R2_SECRET_ACCESS_KEY` · `R2_BUCKET`)을 주면 맥·웹이 같은 버킷을 본다
- *   (갤러리·대화가 같아진다). 키 = `<area>/<name>` — area 는 `images` · `llm-chats` · `uploads`(gpu1 LLM 첨부 그림) 셋뿐.
+ *   (갤러리·대화가 같아진다). 키 = `<area>/<name>` — area 는 `images` · `llm-chats` · `uploads`(gpu1 LLM 첨부 그림) · `videos`(Video 탭 mp4) 넷뿐.
  * 🔴 env 를 «일부만» 주면 설정 실수다 → 디스크로 조용히 떨어지지 않고 실패한다(쓴 그림이 엉뚱한 곳에 쌓이는 걸 막는다).
  * 🔴 Vercel 에서 R2 env 가 없으면 디스크로 가지 않고 실패한다 — 거기 디스크는 요청이 끝나면 사라진다.
  * 버킷은 비공개 — 그림은 스튜디오(`/api/image/file/<name>`, 로그인 뒤)를 거쳐서만 나간다.
  * 맥 디스크 ↔ R2 옮기기 = `bun scripts/src/studio-r2-sync.ts push|pull`.
  */
 
-export type Area = 'images' | 'llm-chats' | 'uploads'
+export type Area = 'images' | 'llm-chats' | 'uploads' | 'videos'
 export type BlobEntry = { name: string; modified: string }
 
 // [WHY] 이름은 호출자가 검사하지만, 저장소 층에서도 경로 조작(`../`)·키 구분자를 한 번 더 막는다.

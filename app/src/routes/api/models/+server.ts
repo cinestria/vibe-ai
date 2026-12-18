@@ -51,7 +51,7 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			return fail(e, `${b.action === 'load' ? '올리기' : '내리기'} 실패`);
 		}
 	}
-	if (typeof b.id !== 'string' || !/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
+	if (typeof b.id !== 'string' || !/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
 	if (b.action !== 'load' && b.action !== 'unload') return json({ error: 'action = load | unload' }, { status: 400 });
 	try {
 		if (hostOf(url) === 'gpu2') {
