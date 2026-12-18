@@ -2,7 +2,13 @@
 # 문제 = 답을 파이썬으로 미리 계산해 둔 것만(채점 = 마지막 줄 «ANSWER: x» 완전 일치). 모델이 쓴 코드는 실행하지 않는다.
 import json, time, sys, urllib.request, concurrent.futures as cf, itertools, math, datetime
 
-URL = "http://localhost:8091/v1/chat/completions"
+# [WHY 2026-12-18] 사용자 «Qwen 에게 냈던 코딩 · 수학 문제를 미스트랄에게 넣어 비교» — 다른 서버 · 모델도 같은 문제로 잰다:
+#   QBENCH_URL(기본 Basalt localhost:8091) · QBENCH_MODEL(기본 qwen4-35b-a3b) · QBENCH_EXTRA(요청 본문에 더할 JSON — 예 나노 권장 샘플링).
+import os as _os
+QURL = _os.environ.get("QBENCH_URL", "http://localhost:8091/v1/chat/completions")
+QMODEL = _os.environ.get("QBENCH_MODEL", "qwen4-35b-a3b")
+QEXTRA = json.loads(_os.environ.get("QBENCH_EXTRA") or "{}")
+URL = QURL
 EFFORTS = sys.argv[1].split(",") if len(sys.argv) > 1 else ["none", "low", "medium", "high", "xhigh", "max"]
 CONC = int(sys.argv[2]) if len(sys.argv) > 2 else 4
 
@@ -97,8 +103,8 @@ ANS = {k: str(f()) for k, _, f in Q}
 SYS = "문제를 풀고 맨 마지막 줄에 정확히 `ANSWER: <답>` 한 줄만 써라. 단위·설명 없이 답만."
 
 def ask(eff, qid, text):
-    body = {"model": "qwen4-35b-a3b", "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}],
-            "max_tokens": 32768, "reasoning_effort": eff, "stream": True, "stream_options": {"include_usage": True}}
+    body = {"model": QMODEL, "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": text}],
+            "max_tokens": 32768, "reasoning_effort": eff, "stream": True, "stream_options": {"include_usage": True}, **QEXTRA}
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), headers={"content-type": "application/json"})
     t0 = time.time(); first = None; content = ""; usage = {}
     with urllib.request.urlopen(req, timeout=3600) as r:
@@ -109,7 +115,7 @@ def ask(eff, qid, text):
             if j.get("usage"): usage = j["usage"]
             for ch in j.get("choices") or []:
                 d = ch.get("delta") or {}
-                if (d.get("content") or d.get("reasoning_content")) and first is None: first = time.time()
+                if (d.get("content") or d.get("reasoning_content") or d.get("reasoning")) and first is None: first = time.time()
                 content += d.get("content") or ""
     t1 = time.time()
     got = ""

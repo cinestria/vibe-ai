@@ -7,6 +7,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from qcode_set import P
 TESTS = os.path.join(HERE, "qcode_tests.json")
+# [WHY 2026-12-18] 사용자 «Qwen 에게 냈던 코딩 · 수학 문제를 미스트랄에게 넣어 비교» — 다른 서버 · 모델도 같은 문제로 잰다:
+#   QBENCH_URL(기본 Basalt localhost:8091) · QBENCH_MODEL(기본 qwen4-35b-a3b) · QBENCH_EXTRA(요청 본문에 더할 JSON — 예 나노 권장 샘플링).
+import os as _os
+QURL = _os.environ.get("QBENCH_URL", "http://localhost:8091/v1/chat/completions")
+QMODEL = _os.environ.get("QBENCH_MODEL", "qwen4-35b-a3b")
+QEXTRA = json.loads(_os.environ.get("QBENCH_EXTRA") or "{}")
 
 def norm(x): return json.loads(json.dumps(x))
 
@@ -81,11 +87,11 @@ def extract(text):
 SYS = "You are an expert Python programmer. Reply with exactly one ```python code block``` containing the complete, self-contained implementation (standard library only, no input/print, no tests). Put any reasoning before the code block."
 
 def ask(eff, prompt):
-    body = {"model": "qwen4-35b-a3b", "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": "다음을 파이썬으로 구현하라.\n\n" + prompt}],
-            "stream": True, "stream_options": {"include_usage": True}, "max_tokens": 32768}
+    body = {"model": QMODEL, "messages": [{"role": "system", "content": SYS}, {"role": "user", "content": "다음을 파이썬으로 구현하라.\n\n" + prompt}],
+            "stream": True, "stream_options": {"include_usage": True}, "max_tokens": 32768, **QEXTRA}
     if eff != "none": body["reasoning_effort"] = eff
     else: body["reasoning_effort"] = "none"
-    req = urllib.request.Request("http://localhost:8091/v1/chat/completions", data=json.dumps(body).encode(), headers={"content-type": "application/json"})
+    req = urllib.request.Request(QURL, data=json.dumps(body).encode(), headers={"content-type": "application/json"})
     t = time.time(); txt = ""; usage = {}
     with urllib.request.urlopen(req, timeout=3600) as r:
         for line in r:

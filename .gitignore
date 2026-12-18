@@ -9,3 +9,5 @@ __pycache__/
 /docs/wiki/digest/*
 !/docs/wiki/digest/README.md
 scripts/bench/qwen-effort/qcode_tests.json
+scripts/bench/qwen-effort/qhard26_set.json
+scripts/bench/qwen-effort/qcf24_set.json
