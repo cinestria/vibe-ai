@@ -18,7 +18,7 @@
 | 작업 공간 | 실행마다 실행 폴더 `sandbox/<id>/` — 안에 작업 워크트리 `<대상 이름>/`(`local/<id>` · origin/main 에서 갈라짐)·`tmp/`(OPERATIONS «실행 폴더 구조» · 옛 실행은 `wt/<id>` 그대로) + node_modules APFS 클론 + 런 시험 DB |
 | 작업 호스트 | 헤더 셀렉트 — 자동 = 배분(OPERATIONS) · 지정(gpu1 · gpu2 — 화면에는 `machine.json` 의 실제 이름) = 그 호스트만(못 쓰면 다른 호스트로 넘기지 않음). 맥 예비(`QWEN_LOCAL_HOST=mac`)는 **CLI 전용** — 화면 셀렉트에 없다 |
 | 모델 | 헤더 셀렉트(Chat 과 같은 목록 · `/api/llm/status` models) — Qwen4(Basalt · 어느 호스트든) · 미스트랄 5 나노(gpu2 전용 · 머신 설정에 있을 때만). 나노를 고르면 작업 호스트의 다른 머신 · 맥은 막히고, 고른 호스트가 안 되면 자동으로 돌아간다. 꺼져 있으면 첫 지시가 띄운다(약 2분 · OPERATIONS «gpu2 미스트랄 5 나노») |
-| 생각 수준 | 헤더 셀렉트(Chat 과 같은 값) — 기본 high = Claude Code 생각 토큰 상한 8192(`bin/qwen-local` `QWEN_LOCAL_THINK` · low 2048 · medium 4096 · 끔 0). 이 길의 «high» 는 토큰 상한이라 Chat 의 `reasoning_effort=high` 와 같은 값이 아니다 — 아주 어려운 문제는 8192 에서 생각이 끊긴다 |
+| 생각 수준 | 헤더 셀렉트(Chat 과 같은 값) — Claude Code `--effort` 로 넘긴다(`bin/qwen-local` `QWEN_LOCAL_THINK`): 끔 · low → low · medium → medium · high → high. Claude Code 에는 «생각 끔»이 없어 끔도 low 다. Qwen4(Basalt)는 medium 을 high 로 받는다. 나노는 medium 이 없어 medium 도 low. 기본 = Qwen high · 나노 low — 모델을 바꿀 때 생각 수준이 앞 모델의 기본값 그대로면 새 모델의 기본값으로 따라간다(사람이 고른 다른 값은 그대로) |
 | 실제 호스트 표시 | 호스트 셀렉트 옆 «→ 호스트» = 이 실행의 마지막 턴이 실제로 돈 머신(서버 로그 «LLM 호스트») |
 | 이어서 지시 | 같은 워크트리 · 같은 대화(`--resume`) |
 | 입력창 | Chat 과 같은 둥근 카드 — 글칸(약 10줄까지 늘어남 · «/» 스킬 목록) · 아래 줄 왼쪽 «＋»(그림 첨부 · 붙여넣기 · 끌어다 놓기도 됨) · 연속 실행 · 오른쪽 동그란 ↑(시작 · 이어서 지시 · 일하는 중이면 대기열에 넣기). Enter = 보내기 · ⌘(Ctrl)+Enter · Shift+Enter = 줄바꿈 |
@@ -192,7 +192,7 @@ bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 
 | :--- | :--- | :--- |
 | `QWEN_LOCAL_HOST` | gpu1 | gpu1 · gpu2 · mac(실제 호스트 이름 · ssh 별칭도 받는다) — 지정이면 예산을 보지 않는다(OPERATIONS) |
 | `QWEN_LOCAL_MODEL` | qwen4-35b-a3b | 모델 별명 |
-| `QWEN_LOCAL_THINK` | medium | false · low · medium · high |
+| `QWEN_LOCAL_THINK` | high | false · low · medium · high → Claude Code `--effort`(끔 = low · 나노는 medium 도 low) |
 | `QWEN_LOCAL_WEB` | off | =1 이면 WebFetch · WebSearch 허용 |
 | `QWEN_LOCAL_KOREAN` | 한국어 켬 | =0 이면 한국어 머리말 생략 |
 | `QWEN_LOCAL_NO_DB` · `QWEN_LOCAL_NO_REMOTE` | 중계 켬 | =1 이면 각 중계 소켓 끔 |

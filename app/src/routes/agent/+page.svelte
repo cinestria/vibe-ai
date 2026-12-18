@@ -37,6 +37,7 @@
 		hostOptionLabel,
 		hostAllowed,
 		hostForModel,
+		thinkForModel,
 		modelOptionLabel,
 		prefs,
 		loadPrefs,
@@ -1056,9 +1057,13 @@
 					>{/each}
 			</select>
 			<!-- [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 전용: 고르면 작업 호스트가 gpu1 · 맥이면 자동으로 돌린다. -->
+			<!-- [WHY 2026-12-19] 생각 수준이 앞 모델의 기본값 그대로면 새 모델의 기본값으로(나노 low · Qwen high — #lib/llm-hosts thinkForModel). -->
 			<select
-				bind:value={prefs.model}
-				onchange={() => {
+				value={prefs.model}
+				onchange={(e) => {
+					const next = e.currentTarget.value;
+					prefs.think = thinkForModel(prefs.think, prefs.model, next);
+					prefs.model = next;
 					prefs.llmHost = hostForModel(prefs.llmHost, prefs.model, modelOptions) as typeof prefs.llmHost;
 					savePrefs();
 				}}

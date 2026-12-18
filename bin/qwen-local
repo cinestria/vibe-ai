@@ -76,14 +76,20 @@ fi
 #   MAX_THINKING_TOKENS=0 은 Claude Code 에서 «생각 없이 시작»(번들 문서 문자열).
 # [WHY 2026-12-15] 사용자 «Qwen 은 앞으로 high 를 기본으로» — 기본 medium(4096) → high(8192). 실측: 어려운 수학 medium 45/54 →
 #   high 52/54 · xhigh/max 는 high 와 못 가름 · 코딩은 단계를 올릴수록 나빠짐(max 27/36) ⇒ high 가 천장 직전(docs/wiki/TRIED.md).
-#   ⚠ 이 길(Claude Code → Basalt Anthropic API)의 «high» 는 생각 토큰 상한 8192 이지 reasoning_effort=high 가 아니다 —
-#   실측의 high(상한 없음)는 생각 중앙 약 1천 · 꼬리 2만+ 토큰이라, 꼬리 문제는 여기서 8192 에서 끊긴다.
+# [WHY 2026-12-19] 사용자 «Code 의 생각 수준을 effort 로 넘기게 고쳐봐» — Claude Code(2.1.286 실측)는 MAX_THINKING_TOKENS 를
+#   서버로 보내지 않는다: 2048 · 8192 → thinking {type: adaptive} + output_config.effort(기본 high) · 0 → thinking 없음 + effort high.
+#   Basalt · vLLM 둘 다 output_config.effort 를 reasoning_effort 로 쓰므로 «생각 수준»이 아무 효과 없이 늘 high 였다(끔을 골라도).
+#   → 단계를 `--effort` 로 넘긴다(환경변수 CLAUDE_EFFORT 는 안 먹는다 · 받는 값 low · medium · high · xhigh · max — 끔은 없어 low).
+#   Qwen4(Basalt)는 low · high · xhigh 만 알아 medium 을 high 로 바꾼다. 나노는 low · high · max 만 받고 medium 은 400 이라
+#   low 로 보낸다 — 실측 low 가 high 와 점수가 같거나 높고 2.5~3배 빠르다(docs/wiki/TRIED.md). MAX_THINKING_TOKENS 는 0(끔)일 때
+#   생각 블록 요청을 빼는 데만 쓰인다.
 case "${QWEN_LOCAL_THINK:-high}" in
-	false) THINK_TOKENS=0 ;;
-	low) THINK_TOKENS=2048 ;;
-	high) THINK_TOKENS=8192 ;;
-	*) THINK_TOKENS=4096 ;;
+	false) THINK_TOKENS=0; EFFORT=low ;;
+	low) THINK_TOKENS=2048; EFFORT=low ;;
+	high) THINK_TOKENS=8192; EFFORT=high ;;
+	*) THINK_TOKENS=4096; EFFORT=medium ;;
 esac
+[ "$NANO" = 1 ] && [ "$EFFORT" = medium ] && EFFORT=low
 LM="$ROOT/guard"
 # 중계 3종(DB 읽기 · 원격 작업 · 시험 DB 소켓)의 기동·내림 = bin/lib/qwen-relays.sh(정본 한 곳 — bin/qwen-local-bg 도 source 한다).
 source "$ROOT/bin/lib/qwen-relays.sh"
@@ -492,4 +498,4 @@ env -i ${ENVV[@]+"${ENVV[@]}"} ${GATE_ENV[@]+"${GATE_ENV[@]}"} ${DB_ENV[@]+"${DB
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
   DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 DO_NOT_TRACK=1 \
   QWEN_LOCAL_GUARD_URL="http://127.0.0.1:$GPORT" \
-  claude --model "$MODEL" --setting-sources user --settings "$SETTINGS" --strict-mcp-config --plugin-dir "$PLUGIN" --append-system-prompt "$APPEND" ${CC_ARGS[@]+"${CC_ARGS[@]}"} "$@"
+  claude --model "$MODEL" --effort "$EFFORT" --setting-sources user --settings "$SETTINGS" --strict-mcp-config --plugin-dir "$PLUGIN" --append-system-prompt "$APPEND" ${CC_ARGS[@]+"${CC_ARGS[@]}"} "$@"

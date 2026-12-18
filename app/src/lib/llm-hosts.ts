@@ -47,3 +47,14 @@ export function modelOptionLabel(m: LlmModelInfo, name: (h: string) => string = 
 	if (own && up !== null) parts.push(up ? '올라감' : '내려감(첫 요청 몇 분)');
 	return parts.join(' · ');
 }
+
+// [WHY 2026-12-19] 사용자 «나노 기본 생각을 low 로» — 실측 나노는 low 가 high 와 점수가 같거나 높고 2.5~3배 빠르다(docs/wiki/TRIED.md) ·
+//   Qwen 은 high 가 기본(12-15 결정). 생각 수준은 Chat · Code 가 같이 쓰는 값 하나라, 모델을 바꿀 때 그 값이 앞 모델의 기본값 그대로면
+//   새 모델의 기본값으로 따라 바꾸고, 사람이 고른 다른 값은 그대로 둔다.
+export const NANO_MODEL = 'mistral-5-nano';
+export function defaultThink(model: string): string {
+	return model === NANO_MODEL ? 'low' : 'high';
+}
+export function thinkForModel(think: string, prevModel: string, nextModel: string): string {
+	return think === defaultThink(prevModel) ? defaultThink(nextModel) : think;
+}

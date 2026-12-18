@@ -1,6 +1,6 @@
 // [WHY 2026-12-10] 작업 호스트 상자의 글자 — 맥 예비(hosts/mac-llm) «올라감»/«내려감» · Basalt 말(«올라감»/«올리는 중»/«대기»/«닿지 않음»)은 그대로.
 import { describe, expect, it } from 'vitest';
-import { LLM_HOSTS, hostAllowed, hostForModel, hostOptionLabel, modelOptionLabel } from './llm-hosts';
+import { LLM_HOSTS, hostAllowed, hostForModel, hostOptionLabel, modelOptionLabel, thinkForModel } from './llm-hosts';
 
 const MAC_LABEL = LLM_HOSTS.find((h) => h.v === 'mac')!.label;
 const hosts = [
@@ -69,5 +69,18 @@ describe('모델이 정하는 호스트(미스트랄 5 나노 = gpu2)', () => {
 			'mistral-5-nano · MXFP4 · 128K 컨텍스트 · 둘째 전용 · 내려감(첫 요청 몇 분)'
 		);
 		expect(modelOptionLabel(models[1], undefined, true)).toBe('mistral-5-nano · MXFP4 · 128K 컨텍스트 · gpu2 전용 · 올라감');
+	});
+});
+
+describe('thinkForModel', () => {
+	it('기본값 그대로면 새 모델의 기본값으로 따라간다', () => {
+		expect(thinkForModel('high', 'qwen4-35b-a3b', 'mistral-5-nano')).toBe('low');
+		expect(thinkForModel('low', 'mistral-5-nano', 'qwen4-35b-a3b')).toBe('high');
+		expect(thinkForModel('high', '', 'mistral-5-nano')).toBe('low');
+	});
+	it('사람이 고른 다른 값은 그대로 둔다', () => {
+		expect(thinkForModel('false', 'qwen4-35b-a3b', 'mistral-5-nano')).toBe('false');
+		expect(thinkForModel('high', 'mistral-5-nano', 'qwen4-35b-a3b')).toBe('high');
+		expect(thinkForModel('medium', 'qwen4-35b-a3b', 'qwen4-35b-a3b')).toBe('medium');
 	});
 });
