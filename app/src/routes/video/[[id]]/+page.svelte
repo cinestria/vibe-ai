@@ -60,7 +60,7 @@
 	const videoLoaded = $derived(!!status?.loaded_models?.includes('video'));
 
 	function save() {
-		localStorage.setItem(KEY, JSON.stringify({ prompt, aspect, quality, seconds, steps, turbo, lora, loraStrength, seed }));
+		localStorage.setItem(KEY, JSON.stringify({ aspect, quality, seconds, steps, turbo, lora, loraStrength, seed }));
 	}
 	function saveJobs() {
 		localStorage.setItem(JOBS, JSON.stringify(jobs));
@@ -113,6 +113,8 @@
 		};
 	}
 
+	// [WHY 2026-12-18] 사용자 «생성 버튼 누르거나 새로고침하면 프롬프트가 사라져야»(Image 탭과 같이) — 프롬프트는 남기지 않고,
+	//   잡이 들어가면 입력칸을 비운다(넣기에 실패하면 그대로 두어 다시 누를 수 있게).
 	async function generate() {
 		if (sending || !prompt.trim()) return;
 		err = '';
@@ -129,6 +131,7 @@
 			if (!r.ok) throw new Error(j.error ?? `${r.status}`);
 			jobs = [{ id: j.id, params: { ...params, seed: j.seed ?? params.seed }, first: !!first, state: j.state, created: Date.now(), size: `${j.width}×${j.height}·${j.frames}f` }, ...jobs];
 			saveJobs();
+			prompt = '';
 			strip?.scrollTo({ left: 0, behavior: 'smooth' });
 		} catch (e) {
 			err = `요청 실패: ${(e as Error).message}`;
@@ -258,7 +261,6 @@
 	onMount(() => {
 		try {
 			const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-			prompt = s.prompt ?? '';
 			if (isAspect(s.aspect)) aspect = s.aspect;
 			if (isQuality(s.quality)) quality = s.quality;
 			if (Number(s.seconds)) seconds = Number(s.seconds);
@@ -302,7 +304,7 @@
 
 		<label class="lbl" for="prompt">프롬프트</label>
 		<p class="mnote">영어가 가장 잘 먹힌다 · 장면·카메라·소리를 시간 순으로 자세히</p>
-		<textarea id="prompt" bind:value={prompt} onkeydown={onKey} oninput={save} rows="9" placeholder="Realistic live-action look: a rainy neon street at night, a woman in a red coat walks toward the camera… Audio: rain, distant traffic."></textarea>
+		<textarea id="prompt" bind:value={prompt} onkeydown={onKey} rows="9" placeholder="Realistic live-action look: a rainy neon street at night, a woman in a red coat walks toward the camera… Audio: rain, distant traffic."></textarea>
 
 		<div class="row">
 			<label class="lbl" for="aspect">비율</label>
