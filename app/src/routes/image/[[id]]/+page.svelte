@@ -17,15 +17,16 @@
 	// [WHY 2026-12-09] 사용자 «미니맥스 h3 image 와 ming image 0.2 도 … 모델 선택해서 생성» — 모델 고르기(폼과 함께 기억).
 	//   서버는 메모리가 되면 여러 모델을 같이 두고, 모자라면 오래 안 쓴 것부터 내린다 ⇒ 처음 고른 모델은 첫 장에 로딩이 붙는다.
 	//   Ming 은 편집(참조)을 받지 않는다.
-	import { IMAGE_MODELS, imageModelInfo, isImageModel, type ImageModel } from '#lib/image-models.ts';
+	import { IMAGE_MODELS, imageModelInfo, isImageModel, takesLora, type ImageModel } from '#lib/image-models.ts';
+	// [WHY 2026-12-18] 사용자 «H3-Image + LoRA 를 Image 탭에» — h3c 를 고르면 LoRA(gpu1 ComfyUI models/loras · Video 탭과 같은 목록)와 강도를 고른다.
 
-	type Meta = { name: string; prompt: string; seed: number; width: number; height: number; gen_ms: number; load_ms: number; refs: number; at: string; source?: 'image' | 'chat' | 'translate'; model?: ImageModel; promptUser?: string };
+	type Meta = { name: string; prompt: string; seed: number; width: number; height: number; gen_ms: number; load_ms: number; refs: number; at: string; source?: 'image' | 'chat' | 'translate'; model?: ImageModel; promptUser?: string; lora?: string; lora_strength?: number };
 	type Status = { loaded?: boolean; loading?: boolean; busy?: boolean; idle_unload?: number; error?: string; active?: string | null; loaded_models?: string[]; loading_model?: string | null };
 	// [WHY 2026-12-09] 사용자 «생성할 때 이미지 리스트에 "생성중 (1초)" 빈 이미지를 올려서 작업 큐를 계속 쌓아줘» — 생성 = 큐에 넣기.
 	//   폼은 바로 다시 쓸 수 있고, 큐는 이 화면이 하나씩 차례로 보낸다(그림 서버도 한 번에 한 장이라 동시에 보내면 뒤의 것이
 	//   터널·서버 시간 상한 안에서 줄만 서다 끊긴다). 각 작업은 넣은 순간의 프롬프트·모델·크기·시드·참조를 그대로 들고 간다.
 	//   이 화면을 떠나면 대기 중인 작업은 사라진다(그리는 중인 한 장은 서버에서 끝나 기록에 남는다).
-	type Job = { key: number; prompt: string; model: ImageModel; width: number; height: number; seed: number | null; images: string[]; state: 'wait' | 'run' | 'fail'; started: number; error?: string };
+	type Job = { key: number; prompt: string; model: ImageModel; width: number; height: number; seed: number | null; images: string[]; lora: string | null; loraStrength: number; state: 'wait' | 'run' | 'fail'; started: number; error?: string };
 
 	const SIZES = [
 		{ label: '1:1 · 1024', w: 1024, h: 1024 },
@@ -46,6 +47,10 @@
 	let seed = $state('');
 	let model = $state<ImageModel>('qwen');
 	const mi = $derived(imageModelInfo(model));
+	let lora = $state('');
+	let loraStrength = $state(0.8);
+	let loras = $state<string[]>([]);
+	let lorasErr = $state('');
 	let refs = $state<string[]>([]); // data URL
 	// [WHY 2026-12-09] 프롬프트 다듬기 — «생성할 때 다듬는» 체크박스는 사용자 요청으로 없애고, 입력칸 글을 지금 다듬어
 	//   입력칸을 대체하는 «✨ 다듬기» 버튼(polishNow)으로 바꿨다. phase 는 그 버튼의 «다듬는 중» 표시에 쓴다.
@@ -88,6 +93,19 @@
 		}
 	}
 
+	async function loadLoras() {
+		lorasErr = '';
+		try {
+			const r = await fetch('/api/video/loras');
+			const j = await r.json();
+			if (!r.ok) throw new Error(j.error ?? `${r.status}`);
+			loras = j.loras ?? [];
+			if (lora && !loras.includes(lora)) lora = '';
+		} catch (e) {
+			lorasErr = `LoRA 목록을 못 읽었다: ${(e as Error).message}`;
+		}
+	}
+
 	async function loadHistory() {
 		const h: Meta[] | null = await fetch('/api/image/history')
 			.then((r) => (r.ok ? r.json() : null))
@@ -115,7 +133,7 @@
 	}
 
 	function save() {
-		localStorage.setItem(KEY, JSON.stringify({ prompt, sizeIdx, seed, model }));
+		localStorage.setItem(KEY, JSON.stringify({ prompt, sizeIdx, seed, model, lora, loraStrength }));
 	}
 
 	// 참조 한도(장수·전송 상한) — 생성과 «다듬기» 버튼이 같이 쓴다
@@ -139,7 +157,7 @@
 		const { w, h } = SIZES[sizeIdx];
 		jobs = [
 			...jobs,
-			{ key: ++jobSeq, prompt: prompt.trim(), model, width: w, height: h, seed: seed.trim() === '' ? null : Number(seed), images: [...refs], state: 'wait', started: Date.now() }
+			{ key: ++jobSeq, prompt: prompt.trim(), model, width: w, height: h, seed: seed.trim() === '' ? null : Number(seed), images: [...refs], lora: takesLora(mi) && lora ? lora : null, loraStrength: Number(loraStrength), state: 'wait', started: Date.now() }
 		];
 		strip?.scrollTo({ left: 0, behavior: 'smooth' }); // 새 자리표시 카드(줄 맨 앞)가 보이게
 		pump();
@@ -157,7 +175,7 @@
 			const r = await fetch('/api/image/generate', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ prompt: job.prompt, model: job.model, width: job.width, height: job.height, seed: job.seed, images: job.images })
+				body: JSON.stringify({ prompt: job.prompt, model: job.model, width: job.width, height: job.height, seed: job.seed, images: job.images, ...(job.lora ? { lora: job.lora, lora_strength: job.loraStrength } : {}) })
 			});
 			const j = await r.json();
 			if (!r.ok) throw new Error(j.error ?? `${r.status}`);
@@ -247,6 +265,10 @@
 		prompt = m.prompt;
 		seed = String(m.seed);
 		model = imageModelInfo(m.model).id;
+		if (m.lora) {
+			lora = loras.includes(m.lora) ? m.lora : '';
+			loraStrength = m.lora_strength ?? 0.8;
+		}
 		const i = SIZES.findIndex((s) => s.w === m.width && s.h === m.height);
 		if (i >= 0) sizeIdx = i;
 		save();
@@ -356,11 +378,14 @@
 			sizeIdx = Number(s.sizeIdx) || 0;
 			seed = s.seed ?? '';
 			if (isImageModel(s.model)) model = s.model;
+			lora = typeof s.lora === 'string' ? s.lora : '';
+			if (s.loraStrength != null) loraStrength = Number(s.loraStrength);
 		} catch {
 			/* 처음 */
 		}
 		loadStatus();
 		loadHistory();
+		loadLoras();
 		const t = setInterval(() => (now = Date.now()), 500);
 		const st = setInterval(() => !busy && loadStatus(), 30_000);
 		const ht = setInterval(() => document.visibilityState === 'visible' && loadHistory(), 15_000);
@@ -404,6 +429,23 @@
 			</select>
 		</div>
 		<p class="mnote">{mi.note}</p>
+		{#if takesLora(mi)}
+			<div class="row">
+				<label class="lbl" for="lora">LoRA</label>
+				<select id="lora" bind:value={lora} onchange={save}>
+					<option value="">없음</option>
+					{#each loras as l (l)}<option value={l}>{l.replace(/\.safetensors$/, '')}</option>{/each}
+				</select>
+			</div>
+			{#if lora}
+				<div class="row">
+					<label class="lbl" for="ls">강도</label>
+					<input id="ls" type="range" min="0" max="1.5" step="0.05" bind:value={loraStrength} oninput={save} />
+					<span class="val">{Number(loraStrength).toFixed(2)}</span>
+				</div>
+			{/if}
+			{#if lorasErr}<p class="err">{lorasErr}</p>{/if}
+		{/if}
 
 		<div class="plbl">
 			<label class="lbl" for="prompt">프롬프트</label>
@@ -431,7 +473,7 @@
 			{#if seed}<button class="btn sm" onclick={() => ((seed = ''), save())}>무작위</button>{/if}
 		</div>
 
-		<div class="lbl">참조 이미지 <span class="sub">{#if mi.maxRefs}넣으면 편집 · 최대 {maxRefsUi}장{#if model === 'h3'} · 프롬프트에서 &lt;Picture 1&gt;… 로 가리킨다{/if} · 붙여넣기·끌어놓기{:else}{mi.short} 는 편집을 받지 않는다{/if}</span></div>
+		<div class="lbl">참조 이미지 <span class="sub">{#if mi.maxRefs}넣으면 편집 · 최대 {maxRefsUi}장{#if model === 'h3' || model === 'h3c'} · 프롬프트에서 &lt;Picture 1&gt;… 로 가리킨다{/if} · 붙여넣기·끌어놓기{:else}{mi.short} 는 편집을 받지 않는다{/if}</span></div>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="drop"
@@ -469,7 +511,7 @@
 				<button class="zoomable" onclick={openFull} title="전체화면 (F)"><img src={fileUrl(cur.name)} alt={cur.prompt} /></button>
 				<figcaption>
 					<div class="meta">
-						<b>{cur.source === 'translate' ? '번역' : imageModelInfo(cur.model).short} {fmtS(cur.gen_ms)}</b>{#if cur.load_ms > 1000} (+모델 로딩 {fmtS(cur.load_ms)}){/if} · {cur.width}×{cur.height}{#if cur.source !== 'translate'} · 시드 {cur.seed}{/if}{#if cur.refs} · 참조 {cur.refs}장{/if}{#if cur.source === 'chat'} · {hostName('gpu1')} LLM 대화에서{:else if cur.source === 'translate'} · 이미지 번역{/if}
+						<b>{cur.source === 'translate' ? '번역' : imageModelInfo(cur.model).short} {fmtS(cur.gen_ms)}</b>{#if cur.load_ms > 1000} (+모델 로딩 {fmtS(cur.load_ms)}){/if} · {cur.width}×{cur.height}{#if cur.source !== 'translate'} · 시드 {cur.seed}{/if}{#if cur.refs} · 참조 {cur.refs}장{/if}{#if cur.lora} · LoRA {cur.lora.replace(/\.safetensors$/, '')} {cur.lora_strength}{/if}{#if cur.source === 'chat'} · {hostName('gpu1')} LLM 대화에서{:else if cur.source === 'translate'} · 이미지 번역{/if}
 					</div>
 					<div class="acts">
 						<button class="btn sm" onclick={openFull} title="F · ←/→ 앞뒤 · 클릭 = 원본 크기 · Esc 닫기">전체화면</button>
@@ -691,6 +733,11 @@
 	.row input {
 		flex: 1;
 		min-width: 0;
+	}
+	.val {
+		font-size: 0.8rem;
+		width: 40px;
+		text-align: right;
 	}
 	.drop {
 		display: flex;

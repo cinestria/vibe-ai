@@ -14,7 +14,8 @@ import { DEFAULT_IMAGE_MODEL, type ImageModel } from '#lib/image-models.ts';
  */
 
 // source = 어디서 만들었나: 'image' = 이미지 생성 화면 · 'chat' = gpu1 LLM 의 그림 도구 · 'translate' = 이미지 번역(없으면 옛 기록 = 이미지 화면).
-export type ImageMeta = { name: string; prompt: string; seed: number; width: number; height: number; gen_ms: number; load_ms: number; refs: number; at: string; source?: 'image' | 'chat' | 'translate'; model?: ImageModel; promptUser?: string };
+export type ImageMeta = { name: string; prompt: string; seed: number; width: number; height: number; gen_ms: number; load_ms: number; refs: number; at: string; source?: 'image' | 'chat' | 'translate'; model?: ImageModel; promptUser?: string; lora?: string; lora_strength?: number };
+// lora · lora_strength = h3c 로 그릴 때 얹은 LoRA(없으면 안 얹음).
 // model = 그린 모델(`#lib/image-models`) — 없으면 옛 기록 = qwen.
 
 export const IMAGE_NAME_RE = /^[\w-]+\.(png|webp)$/;
@@ -73,7 +74,7 @@ export async function readImage(name: string): Promise<Buffer | null> {
 	return getBlob('images', name);
 }
 
-export type GenInput = { prompt: string; width: number; height: number; seed?: number | null; images?: string[]; source: 'image' | 'chat'; model?: ImageModel; promptUser?: string };
+export type GenInput = { prompt: string; width: number; height: number; seed?: number | null; images?: string[]; source: 'image' | 'chat'; model?: ImageModel; promptUser?: string; lora?: string | null; lora_strength?: number };
 
 /**
  * gpu1 그림 서버에 한 장을 시키고 저장한다 — `/api/image/generate`(이미지 화면)와 gpu1 LLM 의 `generate_image` 도구가 같이 쓴다.
@@ -96,7 +97,8 @@ export async function runImageModel(inp: Omit<GenInput, 'source'>, signal?: Abor
 			height: inp.height,
 			seed: inp.seed ?? null,
 			images: inp.images ?? [],
-			format: 'webp'
+			format: 'webp',
+			...(inp.lora ? { lora: inp.lora, lora_strength: inp.lora_strength ?? 0.8 } : {})
 		}),
 		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(1_200_000)]) : AbortSignal.timeout(1_200_000)
 	});
@@ -125,7 +127,8 @@ export async function generateImage(inp: GenInput, signal?: AbortSignal): Promis
 		source: inp.source,
 		model: inp.model ?? DEFAULT_IMAGE_MODEL,
 		// [WHY 2026-12-09] 프롬프트 다듬기를 썼으면 prompt = 그림 모델에 실제로 넣은 다듬은 글, promptUser = 사람이 쓴 원래 글.
-		...(inp.promptUser ? { promptUser: inp.promptUser } : {})
+		...(inp.promptUser ? { promptUser: inp.promptUser } : {}),
+		...(inp.lora ? { lora: inp.lora, lora_strength: inp.lora_strength ?? 0.8 } : {})
 	});
 }
 
