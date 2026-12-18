@@ -98,3 +98,22 @@ export function gateHeaders(): Record<string, string> {
 	const t = gateToken()
 	return t ? { authorization: `Bearer ${t}` } : {}
 }
+
+// [WHY 2026-12-18] 관문 경로가 정해져 있지 않은 서비스(나노 — machine.json 에 hosts.gpu2.nano 가 생긴 뒤 hosts/gate-install 을 다시 돌려야
+//   경로 /nano 가 생긴다) — 관문 /health 의 hosts 목록(토큰 없이 읽힌다)에 그 경로가 있는지 본다. 없으면 호출자는 예전 길(ssh 터널)로.
+//   이걸 안 보면 관문은 /nano 에 404 를 주고, 앱은 «뜨는 중»으로 알고 10분을 기다렸다.
+const routeCache = new Map<string, { at: number; has: boolean }>()
+export async function gateHasRoute(base: string, route: string): Promise<boolean> {
+	const key = `${base} ${route}`
+	const c = routeCache.get(key)
+	if (c && Date.now() - c.at < FRESH_MS) return c.has
+	let has = false
+	try {
+		const j = (await (await fetch(base + '/health', { signal: AbortSignal.timeout(3_000) })).json()) as { hosts?: Record<string, unknown> }
+		has = !!j.hosts && Object.hasOwn(j.hosts, route)
+	} catch {
+		has = false
+	}
+	routeCache.set(key, { at: Date.now(), has })
+	return has
+}
