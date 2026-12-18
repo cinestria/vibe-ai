@@ -7,7 +7,7 @@
 > | **이 문서(README)** | 무엇이고 · 어느 **구성 요소**로 서나 |
 > | [RUNTIME.md](RUNTIME.md) | **어디서 도나** — 웹 앱 · 실행 데몬 · 고정 판 · 대상 여럿 · 자기 수정 |
 > | [GATE.md](GATE.md) | **모델 관문** — 모델 호출 · 검사 판정을 gpu1 의 앱 하나로 |
-> | [USAGE.md](USAGE.md) | **어떻게 쓰나** — 웹 앱 `/agent`·`/llm`·`/chatv2`·`/image`·`/machines` · CLI · env |
+> | [USAGE.md](USAGE.md) | **어떻게 쓰나** — 웹 앱 `/agent`·`/llm`·`/image`·`/machines` · CLI · env |
 > | [SAFETY.md](SAFETY.md) | 안전 겹이 **무엇을 막나** — 정책 정본 · guard · 중계 · 병합 관문 |
 > | [OPERATIONS.md](OPERATIONS.md) | **호스트가 어떻게 도나** — 적재·내림 · 잡 대기열 예산 · 배분 · 맥 예비 · 자주 막히는 곳 |
 > | [TRIED.md](TRIED.md) | **시도했던 것**과 결정 |
@@ -35,7 +35,7 @@
 ```mermaid
 flowchart LR
   subgraph MAC["맥"]
-    WEB["웹 앱 :5180<br/>/agent · /llm · /chatv2 · /image · /machines · /wiki"]
+    WEB["웹 앱 :5180<br/>/agent · /llm · /image · /machines · /wiki"]
     AGENTD["실행 데몬 :5190 — 하나가 모든 대상<br/>대상 A · 대상 B(실행마다 대상을 고름)<br/>고정 판 tool/&lt;커밋&gt;"]
     LAUNCH["qwen-local → Claude Code<br/>env 비움 · Seatbelt 샌드박스"]
     GUARD["guard.py — Bash 검사<br/>확정 거부 → 확정 허용 → 관문 점수"]
@@ -97,8 +97,7 @@ flowchart LR
 | 그림 서버 | gpu1 — :8093 · Ming 일꾼 :8094 | 그림 — qwen · h3 · ming 모델 셋 | `hosts/image/qwen-image-server.py` · `hosts/image-sync` |
 | SearXNG | gpu1 — :8888 | 웹 검색 | `hosts/gpu1-services-install` |
 | 잡 대기열 | gpu1 · gpu2 | 대상 저장소의 배치 잡 스케줄러 — Basalt 메모리는 규약 밖 몫으로 센다 | 대상 저장소의 것(예 `bin/jobq`) · 예산 = 대상 설정 `host_budget` |
-| Open WebUI(ChatV2) | 맥 — 127.0.0.1:5200 | 비교용 대화 화면 — 관문 `/auto/v1` · 코드·명령 실행 기능은 끔 | `bin/run-open-webui.command` |
-| 맥 예비 호스트 | 맥 — oMLX :18096 | 두 Basalt 가 막혔을 때의 예비 추론 — 명시 선택만 | `hosts/mac-llm` 머리말 |
+| 맥 예비 호스트 | 맥 — oMLX :18096 | GPU 호스트의 Basalt 가 막혔을 때의 예비 추론 — 명시 선택만 | `hosts/mac-llm` 머리말 |
 
 ## 🔧 갱신 규칙
 

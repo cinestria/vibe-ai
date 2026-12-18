@@ -10,7 +10,6 @@
 	const MENU = [
 		{ href: '/agent', label: 'Code', prefix: ['/agent'] },
 		{ href: '/llm', label: 'Chat', prefix: ['/llm'] },
-		{ href: '/chatv2', label: 'ChatV2', prefix: ['/chatv2'] },
 		{ href: '/image', label: 'Image', prefix: ['/image'] },
 		{ href: '/machines', label: 'Machines', prefix: ['/machines'] },
 		{ href: '/wiki', label: 'Wiki', prefix: ['/wiki'] }

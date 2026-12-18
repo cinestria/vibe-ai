@@ -1,7 +1,7 @@
 /**
  * 코드 블록 띠(언어 이름 · «복사» 버튼)와 복사 동작 — Chat(/llm)·Code(/agent) 공용.
  *
- * [WHY 2026-12-12] Open WebUI(ChatV2 탭)에서 보고 좋았던 것을 기존 Chat 탭에 옮긴다(사용자 결정 · Chat 다듬기 1/4).
+ * [WHY 2026-12-12] Open WebUI 에서 보고 좋았던 것을 기존 Chat 탭에 옮긴다(사용자 결정 · Chat 다듬기 1/4).
  *   마크다운은 `{@html}` 로 들어가므로 버튼마다 핸들러를 달 수 없다 ⇒ 원문 코드를 `data-llm-copy` 속성에 싣고
  *   클릭은 페이지가 `.md` 한 곳에서 위임으로 받는다(`handleCodeCopy` · 두 화면이 같이 쓴다).
  *   복사 = 원문 코드 그대로(HTML 이스케이프 전 글자) · `navigator.clipboard`, 막히면 textarea 대체 경로.

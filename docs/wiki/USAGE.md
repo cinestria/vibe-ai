@@ -4,7 +4,7 @@
 >
 > | 문서 | 답하는 질문 |
 > | :--- | :--- |
-> | **이 문서** | **어떻게 쓰나** — `/agent`(Code) · `/llm`(Chat) · `/chatv2` 화면 · CLI · env |
+> | **이 문서** | **어떻게 쓰나** — `/agent`(Code) · `/llm`(Chat) 화면 · CLI · env |
 > | [README.md](README.md) | 셋업이 무엇이고 · 구조 · 구성 요소 |
 > | [SAFETY.md](SAFETY.md) | 안전 겹이 무엇을 막나 — 승인 카드 · 중계 · 병합 관문 |
 > | [OPERATIONS.md](OPERATIONS.md) | 호스트 배분 · 적재·내림 · 예비 호스트 |
@@ -62,16 +62,6 @@
 | 예약 | 사이드바 «대화 · 예약 N» 탭 — 정해진 때에 그 질문으로 **새 대화**를 만들고 답을 받아 둔다(아래 «예약 작업» 절의 «Chat 예약»). 예약이 만든 대화는 **이어서 물은 뒤에만** «대화» 목록에 오른다(검색에는 다 나온다) — 그 전에는 예약 상세의 «기록»에서 연다. 그런 대화를 열면 머리줄에 «⏰ 예약 제목»(누르면 예약 상세 · 답을 쓰는 중이면 «답하는 중») |
 | 유튜브 | «인터넷»이 켜져 있으면 `youtube_transcript`(대본) · `youtube_frames`(한눈에 보기 · `times` = 고른 시각을 크게) 도구도 준다 — 웹 앱 서버가 `bin/yt-transcript` · `bin/yt-frames` 를 돌린다(아래 «유튜브 분석»). 그림은 그 회차 도구 결과 뒤에 user 메시지(image_url)로 붙는다 · 화면의 도구 줄 = 🎬 대본 · 🎞 화면 (`#lib/server/llm-youtube-tool.ts`) |
 | 화면 썸네일 | `youtube_frames` 가 뽑은 그림은 첨부와 같은 저장소(`uploads/`)에 남기고 도구 사건(`tool_done.shots` = `upload:<name>` · 이름표 «0:15» · «한눈에 보기 1»)으로 화면에 보낸다 — 답 위에 썸네일 줄, 누르면 그림 창(`ImageViewer.svelte`): «브라우저에 맞춤»(창 크기에 맞춰 키우거나 줄임) ↔ «원본 크기»(픽셀 그대로 · 스크롤) · ‹ › 와 ← → 로 넘김 · 그림을 한 번 더 누르기 · Esc · 바깥 누르기 = 닫기. 대화 기록엔 이름 · 이름표만 남아 다시 열어도 보인다 |
-
-## 웹 앱 `/chatv2`(ChatV2 탭) — Open WebUI 비교용
-
-| 하는 일 | 어떻게 도나 |
-| :--- | :--- |
-| 무엇 | Open WebUI 를 이 맥에 그대로 띄워(127.0.0.1:5200) 탭 안에 보여 준다 — 화면 소스는 옮겨 오지 않았다(자기 백엔드 · 전역 저장소에 묶임) |
-| 띄우기 | `bin/run-open-webui.command` 더블클릭(처음 한 번 약 2GB 설치 · `$VIBE_AI_DATA/open-webui/`). 안 떠 있으면 탭에 띄우는 법이 나오고, 뜨면 저절로 바뀐다 |
-| 모델 | 관문 `/auto/v1`(gpu1 · gpu2 중 덜 바쁜 Basalt) · 관문 토큰은 스크립트가 넣는다(관리자 «연결» 화면에 보인다 — 이 맥 안에서만) |
-| 꺼 둔 것 | 서버에서 코드 · 명령을 돌리는 기능 전부(코드 실행 · 도구 · 함수 · MCP 도구 서버 · 자동화 · 하위 에이전트 · 머신 연결)와 그림 · 웹 검색 — 검사 훅 · 샌드박스를 거치지 않기 때문. 화면에서 켜도 다시 띄우면 스크립트 값으로 돌아간다 |
-| 한계 | 이 맥에서만 열린다(다른 기기의 웹 앱에서는 빈 탭) · 로그인 없음 · 저장소를 고치는 코드 작업은 Code 탭에서 |
 
 ## 웹 앱 `/machines`(Machines 탭) — 머신 상태
 
@@ -206,7 +196,6 @@ bin/qwen-local-task --resume <id>               # 같은 워크트리 · 같은 
 | :--- | :--- |
 | `/agent` 화면 · 버튼 · 다이얼로그 | Code 탭 표 — `app/src/lib/server/local-agent*.ts` · `app/src/routes/agent/+page.svelte` |
 | `/llm` 화면 | Chat 탭 표 — `app/src/routes/llm/+page.svelte` · `app/src/lib/components/Chat*.svelte` · `app/src/lib/llm-*.ts` |
-| Open WebUI 설정 · 판 | ChatV2 표 — `bin/run-open-webui.command` · `app/src/routes/chatv2/` |
 | 런처 env · CLI 동작 | 터미널 CLI 절 — `bin/qwen-local` · `bin/qwen-local-task` 머리말 |
 | 연속 실행 규칙 | 웹 앱 표 연속 실행 행 — `local-agent-auto.ts` |
 | 예약 작업 | 예약 작업 절 — `app/src/lib/agent-schedule.ts` · `local-agent-schedule.ts` · `AgentScheduleView.svelte` · `AgentScheduleDialog.svelte` · Chat 예약 `llm-schedule.ts` |
