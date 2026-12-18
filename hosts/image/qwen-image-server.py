@@ -9,6 +9,7 @@
   (FL2VA · 글/첫·끝 프레임 → 소리 붙은 영상)을 ComfyUI(~/ComfyUI · 별도 venv)로 돌린다. ComfyUI 는 Ming 일꾼처럼 이 서버의 자식이다 —
   «AI 모델»에서 올리기 = ComfyUI 띄우기 · 내리기 = 끄기 · 유휴 IDLE_UNLOAD 뒤 저절로 내려간다. 한 편에 수 분 ⇒ /video/* 는 잡(id)으로 받고
   화면이 상태를 물어 온다(/video/jobs/<id> → 끝나면 /file 로 mp4). 설치 = hosts/image/comfy-video-setup.sh.
+  h3c = 같은 ComfyUI 로 그리는 H3-Image(+LoRA) — /generate 의 model 하나(아래 H3C). 영상↔그림이 바뀔 때 ComfyUI 메모리를 비운다.
 🔑 메모리: gpu1 은 배치 잡·Basalt 와 통합 메모리 121GB 를 나눠 쓴다 ⇒ ① 다른 모델을 부르면 가용 메모리가 그 모델의 need_gb 이상일 때만
   지금 것을 둔 채 같이 올리고, 모자라면 다른 그림 모델을 오래 안 쓴 것부터 내려 자리를 만든다(사용자 2026-12-09 «메모리가 충분하면 기존
   모델을 내리지 말고») ② 처음 요청에 올리고 모델마다 유휴 IDLE_UNLOAD 초 뒤 내린다 ③ 다른 그림 모델을 다 내려도 모자라면 503 으로
@@ -66,6 +67,11 @@ VIDEO_FILES = {
     "avae": "minimax_h3_audio_vae_fp32.safetensors",
     "turbo": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",  # 켜면 8 단계
 }
+# [WHY 2026-12-18] 사용자 «H3-Image + LoRA 를 Image 탭에» — h3c = H3-Image 를 ComfyUI(위 «video» 자식)로 그린다. diffusers 판(h3)은
+#   LoRA 를 못 받는다(올릴 때 Linear 를 int8 로 바꾼다). 영상 LoRA 도 구조가 같아(소리 층 2개만 빠짐) 붙는다 — 실측 2026-12-18.
+#   텍스트 인코더는 영상 판과 같은 파일(H3 텍스트 인코더 그대로). 6 단계 · CFG 1 · euler/simple = CFG 증류 체크포인트 고정값(공식 템플릿).
+H3C = {"label": "MiniMax-H3-Image + LoRA (ComfyUI)", "max_refs": 16}
+IMAGE_FILES = {"dit": "minimax_h3_image_pruned_int8_convrot.safetensors", "vae": "minimax_h3_image_vae_fp16.safetensors"}
 PORT = int(os.environ.get("QWEN_IMAGE_PORT", "8093"))
 IDLE_UNLOAD = int(os.environ.get("QWEN_IMAGE_IDLE_UNLOAD", "300"))
 # [WHY 2026-12-09] 사용자 «QHD(2560×1440)·DQHD(5120×1440) 포맷도» ⇒ 긴 변 상한 2560 → 5120. 대신 넓이 상한을 DQHD(7.4MP)로 둔다 —
@@ -79,7 +85,7 @@ MODELS = {
     "h3": {"label": "MiniMax-H3-Image", "max_refs": 16, "need_gb": 70},
     "ming": {"label": "Ming-Image 0.2 Design", "max_refs": 0, "need_gb": 62},  # 1024² 정점 55GB(실측)
     # 가중치는 첫 편에 올라간다(띄우기만 하면 ~1GB) — 864×480·2초 한 편 정점 38GB(실측 2026-12-18) + 여유
-    "video": {"label": "MiniMax-H3 Video (ComfyUI)", "max_refs": 0, "need_gb": 45},
+    "video": {"label": "ComfyUI — H3 Video · H3-Image+LoRA", "max_refs": 0, "need_gb": 45},
 }
 CHILD = ("ming", "video")  # 자식 프로세스로 도는 모델 — 크기 = 그 pid 의 GPU 사용량 · 내리기 = 프로세스 끄기
 
@@ -368,7 +374,9 @@ def _idle_reaper():
 
 class GenReq(BaseModel):
     prompt: str = Field(min_length=1, max_length=20000)
-    model: str = Field(default="qwen", pattern="^(qwen|h3|ming)$")
+    model: str = Field(default="qwen", pattern="^(qwen|h3|ming|h3c)$")
+    lora: str | None = Field(default=None, max_length=200)  # h3c 만 — ComfyUI models/loras/ 의 파일 이름
+    lora_strength: float = Field(default=0.8, ge=0, le=2)
     width: int = 1024
     height: int = 1024
     seed: int | None = None
@@ -468,7 +476,7 @@ def models_all():
     for k, v in MODELS.items():
         st = "loading" if _loading == k else "loaded" if k in _pipes else "unloaded"
         size = (gb([_pipes[k].pid]) if k in CHILD else _gb.get(k, 0)) if st == "loaded" else 0
-        use = (f"영상 — Video 탭(ComfyUI · 가중치는 첫 편에 올라감 · 가용 {v['need_gb']}GB 필요 · {IDLE_UNLOAD // 60}분 쉬면 저절로 내려감)" if k == "video"
+        use = (f"영상(Video 탭) · H3-Image+LoRA(Image 탭) — ComfyUI 한 프로세스 · 가중치는 첫 장에 올라감 · 종류가 바뀌면 앞 것을 비움 · 가용 {v['need_gb']}GB 필요 · {IDLE_UNLOAD // 60}분 쉬면 저절로 내려감" if k == "video"
                else f"그림(가용 {v['need_gb']}GB 면 다른 그림 모델과 같이 · 모자라면 오래 안 쓴 것부터 내림)")
         rows.append({"id": f"image:{k}", "label": v["label"], "use": use,
                      "state": st, "gb": size, "need_gb": v["need_gb"]})
@@ -552,8 +560,59 @@ def _gen_need_gb(w: int, h: int) -> float:
     return 3 + 1.5 * w * h / 1e6
 
 
+def _image_workflow(req: GenReq, seed: int, refs: list[str]) -> dict:
+    """공식 H3-Image T2I 템플릿(image_minimax_h3_image_t2i.json 의 하위 그래프)에서 프롬프트 다듬기(Qwen3.5)만 걷었다. refs = input/ 의 그림 이름."""
+    model = ["unet", 0]
+    wf: dict = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": IMAGE_FILES["dit"], "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": VIDEO_FILES["te"], "type": "minimax", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": IMAGE_FILES["vae"]}},
+    }
+    if req.lora:
+        wf["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": req.lora, "strength_model": req.lora_strength, "model": model}}
+        model = ["lora", 0]
+    cond = {"clip": ["clip", 0], "vae": ["vae", 0], "prompt": req.prompt, "width": req.width, "height": req.height}
+    for i, name in enumerate(refs, 1):  # 프롬프트에서 <Picture i> · image_1 = 고칠 그림
+        wf[f"ref{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        cond[f"images.image_{i}"] = [f"ref{i}", 0]
+    wf.update({
+        "cond": {"class_type": "MiniMaxH3ImageConditioning", "inputs": cond},
+        "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["cond", 0]}},
+        "ks": {"class_type": "KSampler", "inputs": {"seed": seed, "steps": 6, "cfg": 1, "sampler_name": "euler", "scheduler": "simple", "denoise": 1,
+                                                    "model": model, "positive": ["cond", 0], "negative": ["neg", 0], "latent_image": ["cond", 1]}},
+        "dec": {"class_type": "VAEDecode", "inputs": {"samples": ["ks", 0], "vae": ["vae", 0]}},
+        "save": {"class_type": "SaveImage", "inputs": {"images": ["dec", 0], "filename_prefix": f"vibe/img-{seed}"}},
+    })
+    return wf
+
+
+def _run_h3c(req: GenReq, refs, seed: int):
+    """h3c — ComfyUI 로 한 장(_lock 안). 활성값 어림은 다른 그림 모델과 같은 식."""
+    from PIL import Image
+
+    _comfy_prepare("image", _gen_need_gb(req.width, req.height), f"{req.width}×{req.height} 한 장")
+    t1 = time.time()
+    paths, names = [], []
+    try:
+        for i, im in enumerate(refs):
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, format="PNG")
+            names.append(f"vibe-img-{int(t1 * 1000)}-{i}.png")
+            paths.append(_comfy_input(names[-1], buf.getvalue()))
+        data = _comfy_run(_image_workflow(req, seed, names))
+    finally:
+        for p in paths:
+            if os.path.exists(p):
+                os.remove(p)
+        _last_used["video"] = time.time()  # ComfyUI 프로세스의 유휴 시계
+    return Image.open(io.BytesIO(data)), t1
+
+
 def _run(req: GenReq, refs, seed: int):
     global _active
+    if req.model == "h3c":
+        _active = "h3c"
+        return _run_h3c(req, refs, seed)
     pipe = _ensure(req.model)
     _active = req.model
     # 활성값 자리가 모자라면 다른 그림 모델부터 내린다(지금 그릴 모델은 둔다)
@@ -593,9 +652,19 @@ def generate(req: GenReq):
         raise HTTPException(400, f"넓이가 상한(5120×1440 = {MAX_AREA / 1e6:.1f}MP)을 넘는다: {req.width}x{req.height}")
     if not 0.25 <= req.width / req.height <= 4.0:
         raise HTTPException(400, "가로:세로는 1:4~4:1 사이여야 한다")
-    mx = MODELS[req.model]["max_refs"]
+    info = H3C if req.model == "h3c" else MODELS[req.model]
+    if req.model == "h3c":
+        if not os.path.exists(os.path.join(COMFY_DIR, "models", "diffusion_models", IMAGE_FILES["dit"])):
+            raise HTTPException(503, "H3-Image ComfyUI 파일이 없다 — hosts/image/comfy-video-setup.sh")
+        if req.width % 32 or req.height % 32:
+            raise HTTPException(400, f"H3-Image(ComfyUI)는 가로·세로가 32의 배수여야 한다: {req.width}x{req.height}")
+        if req.lora and req.lora not in _video_loras():
+            raise HTTPException(400, f"없는 LoRA: {req.lora}")
+    elif req.lora:
+        raise HTTPException(400, "LoRA 는 h3c(H3-Image ComfyUI)만 받는다")
+    mx = info["max_refs"]
     if len(req.images) > mx:
-        raise HTTPException(400, f"{MODELS[req.model]['label']} 은 참조 이미지를 받지 않는다" if mx == 0
+        raise HTTPException(400, f"{info['label']} 은 참조 이미지를 받지 않는다" if mx == 0
                             else f"참조 이미지는 {mx}장까지")
     try:
         refs = [_decode(x) for x in req.images]
@@ -723,12 +792,73 @@ def _video_workflow(r: VideoReq, w: int, h: int, frames: int, seed: int, prefix:
     return wf
 
 
-def _video_run_need_gb(w: int, h: int, frames: int) -> float:
-    """한 편에 더 드는 메모리 어림 — 가중치가 아직 안 올라갔으면(ComfyUI pid < 20GB) 가중치 40GB 를 더한다.
-    활성값 = 6GB + 0.12GB/(MP·프레임) — 864×480·56프레임 정점 38GB(실측)를 넉넉히 덮는 어림이다."""
-    p = _pipes.get("video")
-    resident = p is not None and _gpu_gb_by_pid().get(p.pid, 0) >= 20
-    return (0 if resident else 40) + 6 + 0.12 * w * h / 1e6 * frames
+# [WHY 2026-12-18] 사용자 «H3-Image + LoRA 를 Image 탭에» ⇒ 같은 ComfyUI 프로세스가 영상(FL2VA)과 그림(H3-Image)을 둘 다 그린다.
+#   두 모델이 한 프로세스에 같이 남으면 가중치만 ~80GB 다(시험 때 ComfyUI 둘을 같이 띄웠더니 가용 7GB 까지 — 실측) ⇒
+#   그리는 종류가 바뀔 때마다 ComfyUI 의 /free 로 앞 종류의 모델을 내리고 시작한다(같은 종류가 이어지면 둔다).
+_comfy_kind: str | None = None  # ComfyUI 가 마지막으로 그린 종류 — "video" | "image"
+
+
+def _comfy_prepare(kind: str, act_gb: float, what: str) -> None:
+    """ComfyUI(자식 «video»)를 띄우고, 종류가 바뀌면 앞 모델을 비우고, 가중치 + 활성값 자리를 만든다. _lock 안에서만."""
+    global _comfy_kind
+    if "video" in _pipes and _pipes["video"].poll() is not None:  # 지난번에 죽은 ComfyUI — 자리만 치우고 다시 띄운다
+        _pipes.pop("video")
+        _comfy_kind = None
+    _ensure("video")
+    if _comfy_kind and _comfy_kind != kind:
+        _http("POST", COMFY_URL + "/free", {"unload_models": True, "free_memory": True}, timeout=30)
+        time.sleep(2)  # /free 는 다음 큐 틈에 비운다 — 바로 재면 아직 쥐고 있다
+        print(f"comfy free: {_comfy_kind} → {kind} · 가용 {_mem_available_gb():.0f}GB", flush=True)
+    p = _pipes["video"]
+    # 가중치가 이미 올라가 있으면(같은 종류 · ComfyUI pid ≥ 20GB) 활성값만, 아니면 가중치 ~40GB 도
+    resident = _comfy_kind == kind and _gpu_gb_by_pid().get(p.pid, 0) >= 20
+    _comfy_kind = kind
+    need = (0 if resident else 40) + act_gb
+    avail = _evict_until(need, "video")
+    if avail < need:
+        raise HTTPException(503, f"메모리 부족: {what}에 가용 {need:.0f}GB 가 필요한데 지금 {avail:.0f}GB "
+                                 "(배치 잡·Basalt 가 쓰는 중) — 작게 하거나 «AI 모델»에서 다른 모델을 내려라")
+
+
+def _comfy_input(name: str, png: bytes) -> str:
+    """ComfyUI input/ 에 그림을 둔다(LoadImage 가 읽는다) — 경로를 돌려준다(부른 쪽이 지운다)."""
+    path = os.path.join(COMFY_DIR, "input", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(png)
+    return path
+
+
+def _comfy_run(wf: dict, cancelled=lambda: False, on_id=lambda pid: None) -> bytes:
+    """워크플로를 넣고 끝날 때까지 기다려 첫 결과 파일(그림·영상)의 바이트를 돌려준다 — 파일은 지운다. 실패면 사유를 실어 던진다."""
+    code, res = _http("POST", COMFY_URL + "/prompt", {"prompt": wf, "client_id": "vibe-ai"}, timeout=30)
+    if code != 200 or "prompt_id" not in res:
+        raise RuntimeError(f"ComfyUI 가 워크플로를 받지 않았다({code}): {json.dumps(res, ensure_ascii=False)[:600]}")
+    pid = res["prompt_id"]
+    on_id(pid)
+    while True:
+        time.sleep(1)
+        _, hist = _http("GET", f"{COMFY_URL}/history/{pid}", timeout=10)
+        item = hist.get(pid)
+        if not item or not item.get("status", {}).get("completed") and item.get("status", {}).get("status_str") != "error":
+            if _pipes.get("video") is None or _pipes["video"].poll() is not None:
+                raise RuntimeError("ComfyUI 가 그리는 중에 죽었다 — 메모리 부족일 수 있다")
+            continue
+        st = item["status"]
+        if st.get("status_str") == "error":
+            msg = next((m[1] for m in st.get("messages", []) if m[0] == "execution_error"), {})
+            if cancelled() or any(m[0] == "execution_interrupted" for m in st.get("messages", [])):
+                raise RuntimeError("멈췄다")
+            raise RuntimeError(f"{msg.get('node_type', '?')}: {str(msg.get('exception_message', '알 수 없는 오류')).strip()[:600]}")
+        out = next((o for o in item.get("outputs", {}).values() if o.get("images")), None)
+        if not out:
+            raise RuntimeError("ComfyUI 가 결과 파일을 내지 않았다")
+        f = out["images"][0]
+        path = os.path.join(COMFY_DIR, "output", f.get("subfolder", ""), f["filename"])
+        with open(path, "rb") as fh:
+            data = fh.read()
+        os.remove(path)  # 결과는 스튜디오 저장소에 남는다 — gpu1 에 쌓아 두지 않는다
+        return data
 
 
 def _video_job(jid: str, r: VideoReq, first_png: bytes | None):
@@ -741,54 +871,19 @@ def _video_job(jid: str, r: VideoReq, first_png: bytes | None):
         _busy, _active = True, "video"
         try:
             j["state"], t0 = "loading", time.time()
-            if "video" in _pipes and _pipes["video"].poll() is not None:  # 지난번에 죽은 ComfyUI — 자리만 치우고 다시 띄운다
-                _pipes.pop("video")
-            _ensure("video")
             w, h, frames = j["width"], j["height"], j["frames"]
-            need = _video_run_need_gb(w, h, frames)
-            avail = _evict_until(need, "video")
-            if avail < need:
-                raise HTTPException(503, f"메모리 부족: {w}×{h}·{frames}프레임에 가용 {need:.0f}GB 가 필요한데 지금 {avail:.0f}GB "
-                                         "(배치 잡·Basalt 가 쓰는 중) — 짧게·작게 하거나 «AI 모델»에서 다른 모델을 내려라")
+            # 활성값 = 6GB + 0.12GB/(MP·프레임) — 864×480·56프레임 정점 38GB(가중치 포함 · 실측)를 넉넉히 덮는 어림
+            _comfy_prepare("video", 6 + 0.12 * w * h / 1e6 * frames, f"{w}×{h}·{frames}프레임 영상")
             t1 = time.time()
             j.update(state="running", load_ms=int((t1 - t0) * 1000), run_at=t1)
             first = None
             if first_png:
                 first = f"vibe-{jid}.png"
-                first_path = os.path.join(COMFY_DIR, "input", first)
-                os.makedirs(os.path.dirname(first_path), exist_ok=True)
-                with open(first_path, "wb") as f:
-                    f.write(first_png)
+                first_path = _comfy_input(first, first_png)
             wf = _video_workflow(r, w, h, frames, j["seed"], f"vibe/{jid}", first)
-            code, res = _http("POST", COMFY_URL + "/prompt", {"prompt": wf, "client_id": "vibe-ai"}, timeout=30)
-            if code != 200 or "prompt_id" not in res:
-                raise RuntimeError(f"ComfyUI 가 워크플로를 받지 않았다({code}): {json.dumps(res, ensure_ascii=False)[:600]}")
-            pid = j["comfy_id"] = res["prompt_id"]
-            while True:
-                time.sleep(2)
-                _, hist = _http("GET", f"{COMFY_URL}/history/{pid}", timeout=10)
-                item = hist.get(pid)
-                if not item or not item.get("status", {}).get("completed") and item.get("status", {}).get("status_str") != "error":
-                    if _pipes.get("video") is None or _pipes["video"].poll() is not None:
-                        raise RuntimeError("ComfyUI 가 그리는 중에 죽었다 — 메모리 부족일 수 있다")
-                    continue
-                st = item["status"]
-                if st.get("status_str") == "error":
-                    msg = next((m[1] for m in st.get("messages", []) if m[0] == "execution_error"), {})
-                    if j["state"] == "cancelled" or any(m[0] == "execution_interrupted" for m in st.get("messages", [])):
-                        raise RuntimeError("멈췄다")
-                    raise RuntimeError(f"{msg.get('node_type', '?')}: {str(msg.get('exception_message', '알 수 없는 오류')).strip()[:600]}")
-                out = next((o for o in item.get("outputs", {}).values() if o.get("images")), None)
-                if not out:
-                    raise RuntimeError("ComfyUI 가 영상 파일을 내지 않았다")
-                f = out["images"][0]
-                path = os.path.join(COMFY_DIR, "output", f.get("subfolder", ""), f["filename"])
-                with open(path, "rb") as fh:
-                    data = fh.read()
-                os.remove(path)  # 결과는 스튜디오 저장소에 남는다 — gpu1 에 쌓아 두지 않는다
-                j.update(state="done", video=data, gen_ms=int((time.time() - t1) * 1000), done_at=time.time())
-                print(f"video {jid} done {w}x{h}·{frames}f in {time.time() - t1:.0f}s · 가용 {_mem_available_gb():.0f}GB", flush=True)
-                return
+            data = _comfy_run(wf, cancelled=lambda: j["state"] == "cancelled", on_id=lambda pid: j.update(comfy_id=pid))
+            j.update(state="done", video=data, gen_ms=int((time.time() - t1) * 1000), done_at=time.time())
+            print(f"video {jid} done {w}x{h}·{frames}f in {time.time() - t1:.0f}s · 가용 {_mem_available_gb():.0f}GB", flush=True)
         except HTTPException as e:
             j.update(state="error", error=str(e.detail), done_at=time.time())
         except Exception as e:  # noqa: BLE001 — 화면이 사유를 읽는다

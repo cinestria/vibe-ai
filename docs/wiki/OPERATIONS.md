@@ -118,6 +118,8 @@ CLI `bin/qwen-local-task`(`QWEN_LOCAL_RUN_ROOT` 없음)는 옛 레이아웃(`wt/
 빌드하며 `Python.h` 를 찾는다 ⇒ gpu1 에 `python3.12-dev` 가 있어야 한다(없으면 텍스트 인코더 단계에서 `CalledProcessError`).
 실측(2026-12-18): 864×480 · 56프레임 · 18단계 = 100초 · 정점 38GB(가용 111 → 74GB) · turbo 8단계 = 62초 · 띄우기 4초(가중치는 첫 편에 적재).
 ⚖ MiniMax H3 Community License. 같은 포트(8188)에 다른 ComfyUI 가 떠 있으면 올리기를 거절한다.
+같은 ComfyUI 가 그림 `h3c`(H3-Image + LoRA · Comfy-Org/MiniMax-H3-Image 의 DiT 21GB + VAE 1.2GB)도 그린다 — 종류가 바뀌면 `/free` 로 비운다.
+실측(2026-12-18): 2048² · 6단계 = 적재 뒤 24초(첫 장 67초). ComfyUI 둘을 따로 띄워 영상 · 그림 가중치를 같이 쥐면 가용이 7GB 까지 떨어졌다 ⇒ 한 프로세스 · 종류 전환 때 비우기.
 
 ## 배포본
 

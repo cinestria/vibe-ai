@@ -13,6 +13,7 @@ import type { ImageModel } from '#lib/image-models.ts'
 const STYLE: Record<ImageModel, string> = {
 	qwen: 'Qwen-Image (strong at photorealism and at rendering text, including Korean and Chinese)',
 	h3: 'MiniMax-H3-Image (prefers long, precise English descriptions; reference images are named <Picture 1>, <Picture 2>, … in the prompt)',
+	h3c: 'MiniMax-H3-Image (prefers long, precise English descriptions; reference images are named <Picture 1>, <Picture 2>, … in the prompt)',
 	ming: 'Ming-Image Design (graphic design, posters, illustration; text-to-image only)'
 }
 

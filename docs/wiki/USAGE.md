@@ -73,6 +73,7 @@
 | 저장 · 주소 | 저장소 `videos/`(R2, 없으면 데이터 폴더) — `<시각>-<시드>.mp4` + 같은 이름 `.json`(설정 · 걸린 시간). 주소 = `/video/<파일 이름>` · 파일 = `/api/video/file/<name>`(Range 206 — 넘겨 보기) |
 | 메모리 | 올리기 문턱 = 가용 45GB · 편마다 «가중치가 아직 없으면 40GB + 6GB + 0.12GB/(MP·프레임)» 어림 — 모자라면 다른 그림 모델부터 내리고, 그래도 모자라면 503. 실측 = 아래 OPERATIONS «그림 · 영상» |
 | 상태 줄 | Image 탭 상태 줄은 영상이 줄을 잡고 있으면 «영상 만드는 중(Video 탭)»으로 보인다(그림 모델 이름으로 세지 않는다) |
+| 그림(H3+LoRA) | Image 탭 모델 «MiniMax-H3-Image + LoRA (ComfyUI)»(`h3c`) = 같은 ComfyUI 가 H3-Image(가지친 int8_convrot DiT · 이미지 VAE · 텍스트 인코더는 영상 것)를 그린다 — LoRA(위와 같은 목록) · 강도를 고른다. 6단계 · CFG 1 · euler/simple 고정 · 가로·세로 32의 배수 · 참조 16장(편집 · `<Picture n>`). 영상 LoRA 도 소리 층 2개만 빼고 붙는다. 영상↔그림이 바뀌면 ComfyUI `/free` 로 앞 모델을 비우고 시작한다(두 모델이 한 프로세스에 같이 남으면 가중치만 ~80GB) — 그래서 바꾼 뒤 첫 장 · 첫 편은 다시 적재한다. 그림 메타에 `lora` · `lora_strength` 가 남는다 |
 
 ## 웹 앱 `/machines`(Machines 탭) — 머신 상태
 

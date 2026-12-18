@@ -94,7 +94,7 @@ flowchart LR
 | 원격 작업 중계 | 맥 — `/private/tmp/ql-rop-*.sock` | gpu1 · gpu2 고정 동사 — 잡 제출 · 로그 · 동기화 · 읽기 exec | `relay/remote-op-broker.mjs` · 동사 = 대상 설정 폴더 옆 `remote-op-core.mjs` · 클라이언트 `bin/remote-op-agent` |
 | 시험 DB 중계 | 맥 — docker 컨테이너 | 실행마다 쓰기 가능한 시험 DB — 자격 증명은 안 실음 | `relay/pg-sock-forward.mjs` · `bin/qwen-local-task` |
 | 맥 고정 포트 중계 | 맥 — 127.0.0.1:18441~18444 | WireGuard 가 닿으면 그쪽, 아니면 ssh 터널로 | `hosts/mac-relay` |
-| 그림 서버 | gpu1 — :8093 · Ming 일꾼 :8094 · ComfyUI :8188(영상 · 자식) | 그림 — qwen · h3 · ming 모델 셋 · 영상 — MiniMax-H3 FL2VA(`/video/*` 잡) | `hosts/image/qwen-image-server.py` · `hosts/image-sync` · 영상 설치 `hosts/image/comfy-video-setup.sh` |
+| 그림 서버 | gpu1 — :8093 · Ming 일꾼 :8094 · ComfyUI :8188(영상 · h3c · 자식) | 그림 — qwen · h3 · ming · h3c(H3-Image + LoRA · ComfyUI) · 영상 — MiniMax-H3 FL2VA(`/video/*` 잡) | `hosts/image/qwen-image-server.py` · `hosts/image-sync` · 영상 설치 `hosts/image/comfy-video-setup.sh` |
 | SearXNG | gpu1 — :8888 | 웹 검색 | `hosts/gpu1-services-install` |
 | 잡 대기열 | gpu1 · gpu2 | 대상 저장소의 배치 잡 스케줄러 — Basalt 메모리는 규약 밖 몫으로 센다 | 대상 저장소의 것(예 `bin/jobq`) · 예산 = 대상 설정 `host_budget` |
 | 맥 예비 호스트 | 맥 — oMLX :18096 | GPU 호스트의 Basalt 가 막혔을 때의 예비 추론 — 명시 선택만 | `hosts/mac-llm` 머리말 |
