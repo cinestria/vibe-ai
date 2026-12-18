@@ -51,13 +51,18 @@ export const POST: RequestHandler = async ({ request, url }) => {
 			return fail(e, `${b.action === 'load' ? '올리기' : '내리기'} 실패`);
 		}
 	}
-	if (typeof b.id !== 'string' || !/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
 	if (b.action !== 'load' && b.action !== 'unload') return json({ error: 'action = load | unload' }, { status: 400 });
-	try {
-		if (hostOf(url) === 'gpu2') {
-			if (b.id !== 'basalt') return json({ error: 'gpu2 에는 basalt 뿐이다' }, { status: 400 });
-			return json({ ok: true, result: await gpu2Control(b.action) });
+	// [WHY 2026-12-19] gpu2 = machine.json hosts.gpu2.models 의 id(목록이 설정에 있다 · gpu2Control 이 없는 id 를 거절)
+	if (hostOf(url) === 'gpu2') {
+		if (typeof b.id !== 'string') return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
+		try {
+			return json({ ok: true, result: await gpu2Control(b.action, b.id) });
+		} catch (e) {
+			return fail(e, `${b.action === 'load' ? '올리기' : '내리기'} 실패`);
 		}
+	}
+	if (typeof b.id !== 'string' || !/^(basalt|ollama:[\w.:-]+|image:(qwen|h3|ming|video))$/.test(b.id)) return json({ error: '모델 id 가 잘못됐다' }, { status: 400 });
+	try {
 		if (b.id === 'basalt' && b.action === 'load') await assertLlmRoom('gpu1');
 		const r = await svcFetch((await imageBase()) + '/models/control', {
 			method: 'POST',

@@ -4,11 +4,11 @@
 //   올라간 몫 = 잡 대기열이 잰 규약 밖 몫(gpu2 에서 GPU 를 쥔 잡 아닌 프로세스 = Basalt · host_budget 의 unmanaged_gb).
 //   🔴 올리기는 잡 대기열 예산 여유 ≥ LOAD_NEED_GB 일 때만 — gpu2 는 배치 잡 주력이라 여유 없이 올리면 잡이 OOM 으로 죽는다
 //   (스튜디오 LLM 배분기 `pickLlm` 과 같은 문턱). 예산을 못 읽으면 올리지 않는다.
-import { LOAD_NEED_GB, LlmUnavailable, forgetReachable, llmBaseOf, svcFetch } from './llm-backend';
+import { LOAD_NEED_GB, LlmUnavailable, NANO_NEED_GB, NANO_WEIGHTS_GB, forgetReachable, llmBaseOf, nanoControl, nanoStatus, svcFetch } from './llm-backend';
 import { hostBudget } from './host-budget';
-import { hostLabel } from './machine';
+import { type HostModel, hostLabel, hostModels } from './machine';
 
-type Row = { id: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number };
+type Row = { id: string; kind?: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number };
 
 // [WHY 2026-12-11] vibe-ai — 예산 = 대상 설정 host_budget 어댑터(host-budget.ts). 예산을 두지 않는 대상이면 여유 무한·규약 밖 몫 모름.
 async function schedHost(host: 'gpu2' | 'gpu1') {
@@ -31,34 +31,60 @@ export async function assertLlmRoom(host: 'gpu2' | 'gpu1') {
 
 export async function gpu2Models() {
 	const base = await llmBaseOf('llmGpu2');
-	const [st, h] = await Promise.all([
+	const list = hostModels('gpu2');
+	const [st, h, nano] = await Promise.all([
 		svcFetch(`${base}/v1/status`, { signal: AbortSignal.timeout(8_000) }).then(async (r) => {
 			if (!r.ok) throw new Error(`/v1/status → ${r.status}`);
 			return r.json();
 		}),
-		schedGpu2()
+		schedGpu2(),
+		list.some((m) => m.kind === 'nano') ? nanoStatus() : Promise.resolve(null)
 	]);
 	const state: Row['state'] = st.loading ? 'loading' : st.loaded ? 'loaded' : 'unloaded';
+	// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — gpu2 에는 미스트랄 5 나노(따로 띄우는 Basalt · hosts/gpu2-nano-install)도 있다.
+	//   규약 밖 몫(unmanagedGb)은 GPU 를 쥔 잡 아닌 프로세스 합이라 둘이 같이 올라가 있으면 나노 몫을 빼고 Qwen 에 붙인다.
+	//   목록(무엇을 어떤 이름으로 보이나)은 machine.json hosts.gpu2.models — 여기엔 종류(kind)별 상태 읽기만 둔다.
+	const nanoOn = nano === 'loaded' || nano === 'loading';
+	const nanoGb = nanoOn ? NANO_WEIGHTS_GB : 0;
 	const ram = st.machine?.ram ?? {};
+	const row = (m: HostModel): Row =>
+		m.kind === 'nano'
+			? {
+					id: m.id,
+					kind: m.kind,
+					label: m.label,
+					use: m.use ?? `채팅 · 로컬 에이전트에서 모델로 고를 때만 — ${hostLabel('gpu2')} 전용 · 요청 오면 저절로 올라감(자리 ≥ ${NANO_NEED_GB}GB 일 때만) · 15분 쉬면 내려간다`,
+					state: nanoOn ? (nano as Row['state']) : 'unloaded',
+					gb: nanoGb,
+					need_gb: NANO_NEED_GB
+				}
+			: {
+					id: m.id,
+					kind: m.kind,
+					label: m.label,
+					use: m.use ?? `채팅 · 로컬 에이전트 — 스튜디오가 ${hostLabel('gpu1')} · ${hostLabel('gpu2')} 에 나눠 보낸다 · 요청 오면 저절로 올라감(잡 예산 여유 ≥ ${LOAD_NEED_GB}GB 일 때만 새로 올린다)`,
+					state,
+					gb: state === 'loaded' ? Math.max(0, (h.unmanagedGb ?? 0) - nanoGb) : 0,
+					need_gb: LOAD_NEED_GB
+				};
 	return {
 		mem_available_gb: Math.max(0, (ram.total_gib ?? 0) - (ram.used_gib ?? 0)),
 		mem_total_gb: ram.total_gib ?? 0,
 		image_busy: false,
 		sched_free_gb: Number.isFinite(h.agentRoomGb) ? h.agentRoomGb : undefined,
-		models: [
-			{
-				id: 'basalt',
-				label: 'Qwen4 35B (Basalt)',
-				use: `채팅 · 로컬 에이전트 — 스튜디오가 ${hostLabel('gpu1')} · ${hostLabel('gpu2')} 에 나눠 보낸다 · 요청 오면 저절로 올라감(잡 예산 여유 ≥ ${LOAD_NEED_GB}GB 일 때만 새로 올린다)`,
-				state,
-				gb: state === 'loaded' ? (h.unmanagedGb ?? 0) : 0,
-				need_gb: LOAD_NEED_GB
-			} satisfies Row
-		]
+		models: list.map(row)
 	};
 }
 
-export async function gpu2Control(action: 'load' | 'unload') {
+/** gpu2 모델 올리기 · 내리기 — id 는 machine.json hosts.gpu2.models 의 것. 종류(kind)로 방법을 고른다. */
+export async function gpu2Control(action: 'load' | 'unload', id: string) {
+	const m = hostModels('gpu2').find((x) => x.id === id);
+	if (!m) throw new LlmUnavailable(`${hostLabel('gpu2')} 에 모델 «${id}» 가 없다(machine.json hosts.gpu2.models)`);
+	if (m.kind === 'nano') {
+		const j = await nanoControl(action);
+		forgetReachable('nano');
+		return j;
+	}
 	if (action === 'load') await assertLlmRoom('gpu2');
 	const base = await llmBaseOf('llmGpu2');
 	const r = await svcFetch(`${base}/${action}`, {

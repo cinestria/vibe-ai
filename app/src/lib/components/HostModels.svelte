@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import { hostName } from '#lib/host-names.svelte.ts';
 
-	type Row = { id: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number; mem?: string };
+	type Row = { id: string; kind?: string; label: string; use: string; state: 'loaded' | 'unloaded' | 'loading' | 'down'; gb: number; need_gb?: number; mem?: string };
 	// [WHY 2026-12-09] gpu2 카드에도 쓴다(사용자 «gpu2에도 AI 모델 추가») — gpu2 는 Basalt 하나, 올리기 문턱 = 잡 대기열 예산 여유(`sched_free_gb`).
 	// [WHY 2026-12-10] mac 카드에도 쓴다(사용자 «예비호스트로 연결은 해놔») — 맥 예비(llama.cpp Qwen4 · hosts/mac-llm) 하나, 상주 크기 = 프로세스 RSS(`mem`).
 	// [WHY 2026-12-17] «잡 예산 여유» → «모델 자리»(예산 − 실행 예약 − 규약 밖) — 에이전트 예약(머신 상태 스위치)은 모델 몫이라 이 값에서 빼지 않는다.
@@ -15,14 +15,15 @@
 
 	let data = $state<Data | null>(null);
 	// 올리기 문턱의 기준(행마다) — Qwen4(basalt)는 잡 예산 여유(서버가 같은 값으로 거절한다), 그림 모델은 가용 메모리(그림 서버가 거절한다)
-	const basisOf = (m: Row) => (m.id === 'basalt' && data?.sched_free_gb != null ? data.sched_free_gb : (data?.mem_available_gb ?? 0));
-	const basisName = (m: Row) => (m.id === 'basalt' && data?.sched_free_gb != null ? '모델 자리' : '가용');
+	const budgeted = (m: Row) => m.id === 'basalt' || m.kind === 'basalt' || m.kind === 'nano'; // 잡 예산(모델 자리)으로 올리는 모델
+	const basisOf = (m: Row) => (budgeted(m) && data?.sched_free_gb != null ? data.sched_free_gb : (data?.mem_available_gb ?? 0));
+	const basisName = (m: Row) => (budgeted(m) && data?.sched_free_gb != null ? '모델 자리' : '가용');
 	// [WHY 2026-12-10] mac 올리기 버튼 = 확인 문구(맥 메모리를 거의 다 씀 — 예비라 예산 관문 대신 사람이 본다). gpu2·gpu1 은 예전 그대로.
 	const loadTitle = (m: Row) =>
 		host === 'mac'
 			? '맥 메모리를 거의 다 쓴다(실측 34.7/36GB · 스왑) — 맥의 다른 잡·앱이 느려진다'
 			: m.need_gb && basisOf(m) < m.need_gb
-				? `${basisName(m)} ${m.need_gb}GB 필요 — 지금 ${basisOf(m).toFixed(0)}GB.${m.id === 'basalt' ? ' 잡이 끝나야 올릴 수 있다' : ' 다른 모델을 먼저 내려라'}`
+				? `${basisName(m)} ${m.need_gb}GB 필요 — 지금 ${basisOf(m).toFixed(0)}GB.${budgeted(m) ? ' 잡이 끝나야 올릴 수 있다' : ' 다른 모델을 먼저 내려라'}`
 				: '미리 올려 둔다(첫 요청의 로딩을 건너뛴다)';
 	let err = $state('');
 	let acting = $state<string | null>(null);

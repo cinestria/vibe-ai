@@ -42,6 +42,8 @@ import { hostCfg, hostId, hostLabel, machine, type GpuHost } from './machine'
  *   관문이 안 닿으면 예전 길(ssh 터널). 관문 주소에는 `svcFetch` 가 토큰 머리를 붙인다.
  */
 export const MODEL_ALIAS = 'qwen4-35b-a3b'
+/** 나노를 새로 띄울 때 그 호스트에 있어야 할 모델 자리(GB) — 무게 52GiB + KV · 활성화 여유. */
+export const NANO_NEED_GB = 80
 
 export class LlmUnavailable extends Error {}
 
@@ -137,7 +139,7 @@ const SERVICES = {
 		gate: 'nano',
 		installer: 'gpu2-nano-install',
 		startWaitMs: 120_000,
-		needGb: 80
+		needGb: NANO_NEED_GB
 	},
 	searx: {
 		label: 'SearXNG',
@@ -518,20 +520,62 @@ export function nanoHostError(only: string, enabled: boolean): string | null {
 	if (only !== 'auto' && only !== 'gpu2') return `미스트랄 5 나노는 ${hostLabel('gpu2')} 에서만 돈다 — 작업 호스트를 자동이나 ${hostLabel('gpu2')} 로`
 	return null
 }
-/** 나노가 지금 떠 있나 — /health 만(띄우지 않는다 · 관문 길이면 관문으로). 화면의 «올라감»/«내려감»용. */
-export async function nanoUp(): Promise<boolean> {
-	if (!nanoEnabled()) return false
+/** 나노에 닿는 주소 — 띄우지 않는다(관문 길이면 관문으로). */
+async function nanoPeekBase(): Promise<string | null> {
+	let gate = env.NANO_LLM_URL ? null : await gateBase()
+	if (gate && !(await gateHasRoute(gate, routeOf(SERVICES.nano)))) gate = null
+	return gate ? `${gate}/${routeOf(SERVICES.nano)}` : baseUrl('nano')
+}
+/** 나노 상태 — down = 유닛이 꺼짐 · unloaded = 떠 있으나 무게를 내림(--idle-unload 뒤 유휴 타이머가 끄기 전) · loading · loaded.
+ *  띄우지 않는다. 화면(«올라감»/«내려감» · 머신 상태 AI 모델 칸)용. */
+export async function nanoStatus(): Promise<'down' | 'unloaded' | 'loading' | 'loaded'> {
+	if (!nanoEnabled()) return 'down'
 	try {
-		let gate = env.NANO_LLM_URL ? null : await gateBase()
-		if (gate && !(await gateHasRoute(gate, routeOf(SERVICES.nano)))) gate = null
-		const base = gate ? `${gate}/${routeOf(SERVICES.nano)}` : baseUrl('nano')
-		if (!base) return false
+		const base = await nanoPeekBase()
+		if (!base) return 'down'
 		const r = await svcFetch(base + '/health', { signal: AbortSignal.timeout(3_000) })
-		return r.ok
+		if (!r.ok) return 'down'
+		const h = (await r.json().catch(() => ({}))) as { loaded?: boolean; loading?: boolean }
+		return h.loading ? 'loading' : h.loaded ? 'loaded' : 'unloaded'
 	} catch {
-		return false
+		return 'down'
 	}
 }
+/** 나노가 지금 떠 있나(무게가 올라가 있거나 올리는 중). */
+export async function nanoUp(): Promise<boolean> {
+	const st = await nanoStatus()
+	return st === 'loaded' || st === 'loading'
+}
+// [WHY 2026-12-19] 사용자 «머신에 미니(나노)가 없는데» — 머신 상태 gpu2 «AI 모델» 칸에서 나노도 올리고 내린다.
+//   올리기 = 요청 길과 같은 serviceBase(자리 needGb 확인 → 유닛 기동 → 응답 기다림). 유닛은 떠 있는데 무게만 내려간 동안이면
+//   자리를 직접 본 뒤 /load. 내리기 = /unload — 무게가 내려가면 유휴 타이머(hosts/nano/nano-idle.sh)가 1분 안에 유닛을 끈다.
+export async function nanoControl(action: 'load' | 'unload'): Promise<unknown> {
+	if (!nanoEnabled()) throw new LlmUnavailable(nanoHostError('gpu2', false) ?? '나노가 없다')
+	const st = await nanoStatus()
+	if (action === 'unload') {
+		if (st === 'down' || st === 'unloaded') return { ok: true, already: true }
+		const base = await nanoPeekBase()
+		const r = await svcFetch(`${base}/unload`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15_000) })
+		state.nano.okAt = 0
+		if (!r.ok) throw new Error(`나노 unload 실패(${r.status})`)
+		return r.json().catch(() => ({}))
+	}
+	if (st === 'loaded' || st === 'loading') return { ok: true, already: true }
+	if (st === 'unloaded') {
+		const need = SERVICES.nano.needGb ?? 0
+		const room = (await schedFreeGb()).get(SERVICES.nano.host)
+		if (room === undefined || room < need)
+			throw new LlmUnavailable(`${where(SERVICES.nano)} 를 올릴 자리가 없다 — 필요 ${need}GB · ${hostLabel(SERVICES.nano.host)} 여유 ${room === undefined ? '?' : room.toFixed(1)}GB`)
+		const base = await nanoPeekBase()
+		const r = await svcFetch(`${base}/load`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(180_000) })
+		if (!r.ok) throw new Error(`나노 load 실패(${r.status})`)
+		return r.json().catch(() => ({}))
+	}
+	await serviceBase('nano') // 꺼져 있으면 자리를 보고 유닛을 띄운다(--lazy 가 없어 뜨면서 무게를 올린다)
+	return { ok: true, started: true }
+}
+/** 나노 무게 크기(GB) — 머신 상태 칸 표시용(hosts/nano/nano-args.sh 실측 52GiB · KV 는 대화가 쓴 만큼 더). */
+export const NANO_WEIGHTS_GB = 52
 
 /** LLM 요청 한 번을 보낼 주소. Basalt 호스트 중 `pickLlm` 으로 고르고, 'mac' 이면 맥 예비(`hosts/mac-llm`)를 띄워 붙는다.
  *  model 이 나노면 gpu2 의 나노 서비스(필요하면 띄운다 — 십여 초). */
