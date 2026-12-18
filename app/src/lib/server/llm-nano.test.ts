@@ -25,8 +25,8 @@ describe('모델별 요청 인자', () => {
 		expect(isNanoModel('mistral-5-nano')).toBe(true);
 		expect(isNanoModel('qwen4-35b-a3b')).toBe(false);
 	});
-	it('나노는 생각을 끌 수 없다 — 끔 · low → low, medium · high → high', () => {
-		expect(['false', 'none', 'low', 'medium', 'high'].map((t) => NANO_EFFORT[t])).toEqual(['low', 'low', 'low', 'high', 'high']);
+	it('나노는 생각을 끌 수 없고 medium 이 없다 — 끔 · low · medium → low, high → high', () => {
+		expect(['false', 'none', 'low', 'medium', 'high'].map((t) => NANO_EFFORT[t])).toEqual(['low', 'low', 'low', 'low', 'high']);
 	});
 	it('나노 = 권장 샘플링 · Qwen4 = reasoning_effort 만', () => {
 		expect(modelParams('mistral-5-nano', 'none')).toEqual({ reasoning_effort: 'low', temperature: 1, top_p: 1, min_p: 0.005, stream_options: { include_usage: true } });

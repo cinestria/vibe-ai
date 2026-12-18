@@ -34,7 +34,7 @@
 	import { hostName } from '#lib/host-names.svelte.ts';
 	import { ImageAttacher, imgSrc } from '#lib/image-attach.svelte.ts';
 	import ImageViewer from '#lib/components/ImageViewer.svelte';
-	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
+	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, thinkForModel, modelOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
 	// [WHY 2026-12-17] 사용자 «Chat 탭에도 만들어줘»(Code 탭의 예약 작업) — 사이드바 «예약» 탭 · 본문 상세 · 만들기 창은 Code 와 같은 컴포넌트(kind='chat').
 	//   예약이 만든 대화는 «대화» 목록에 없다가 사람이 이어서 물으면 오른다(#lib/llm-chat-fold inChatList) — 서버 = #lib/server/llm-schedule.
 	import AgentScheduleView from '#lib/components/AgentScheduleView.svelte';
@@ -648,7 +648,7 @@
 				{#each LLM_HOSTS as h (h.v)}<option value={h.v} disabled={!hostAllowed(h.v, prefs.model, status?.models ?? [])}>{hostOptionLabel(h.v, hostName(h.label), status?.hosts ?? [], status?.macUp)}</option>{/each}
 			</select>
 			<!-- [WHY 2026-12-18] 사용자 «Qwen4 말고 미스트랄5 나노 선택» — 나노는 gpu2 전용: 고르면 작업 호스트가 gpu1 · 맥이면 자동으로 돌린다. -->
-			<select bind:value={prefs.model} onchange={() => { prefs.llmHost = hostForModel(prefs.llmHost, prefs.model, status?.models ?? []) as typeof prefs.llmHost; save(); }} disabled={!status || busy} aria-label="모델">
+			<select value={prefs.model} onchange={(e) => { const next = e.currentTarget.value; prefs.think = thinkForModel(prefs.think, prefs.model, next); prefs.model = next; prefs.llmHost = hostForModel(prefs.llmHost, prefs.model, status?.models ?? []) as typeof prefs.llmHost; save(); }} disabled={!status || busy} aria-label="모델">
 				{#each status?.models ?? [] as m (m.name)}
 					<option value={m.name}>{modelOptionLabel(m, hostName, status?.nanoUp ?? null)}</option>
 				{/each}

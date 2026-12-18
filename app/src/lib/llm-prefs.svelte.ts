@@ -27,7 +27,7 @@ export { KOREAN_ONLY } from './llm-korean';
 import { LLM_HOSTS } from './llm-hosts';
 import type { LlmHostPref } from './llm-hosts';
 import type { SchedPrefs } from './agent-schedule';
-export { LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel } from './llm-hosts';
+export { LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, thinkForModel } from './llm-hosts';
 export type { LlmHostPref, LlmHostState, LlmModelInfo } from './llm-hosts';
 
 export const prefs = $state({
