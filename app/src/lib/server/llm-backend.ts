@@ -43,7 +43,9 @@ import { GPU_HOSTS, hostCfg, hostId, hostLabel, machine, type GpuHost } from './
  */
 export const MODEL_ALIAS = 'qwen4-35b-a3b'
 /** 나노를 새로 띄울 때 그 호스트에 있어야 할 모델 자리(GB) — 무게 52GiB + KV · 활성화 여유. */
-export const NANO_NEED_GB = 80
+// [WHY 2026-12-19] 사용자 «미스트랄5 나노가 80기가나 필요해?» → «70으로 낮추고». 80 은 vLLM 때(KV 를 미리 다 잡아 늘 75GiB)의 값이었다.
+//   Basalt 실측 = 떠서 도는 동안 약 62~64GB(GPU 57.7GiB + 램 약 6GB) · 91만 토큰을 읽는 최악에 +14GB. 70 = 상주 + 수십만 토큰 읽기 여유.
+export const NANO_NEED_GB = 70
 
 export class LlmUnavailable extends Error {}
 

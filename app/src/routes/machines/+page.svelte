@@ -8,6 +8,8 @@
 	//   GPU 호스트 카드마다 «에이전트 예약» 스위치(폼 동작 ?/reserve → 장부 agent_reserve_gb). 켜면 잡 대기열이 그 몫(LOAD_NEED_GB)을
 	//   비워 두고(규약 밖 = max(실측, 예약)), 막대에 빗금 조각 «에이전트 예약(비워 둠)»이 붙는다. 도는 잡은 그대로라 켠 직후엔
 	//   «모델 자리»가 문턱보다 작을 수 있다 — 잡이 끝나며 찬다(카드가 그 상태를 말한다).
+	// [WHY 2026-12-19] 사용자 «로컬 에이전트 예약을 10GB 단위로 조절할수 있게» — 켜져 있으면 − · + (RESERVE_STEP_GB 씩 · 한 단위 ~ 예산)로
+	//   크기를 고른다. 같은 폼의 칸 gb 하나(스위치 끄기 = 빈 값). «지금 올릴 수 있다» = 모델 자리 ≥ 고른 예약.
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
@@ -97,7 +99,11 @@
 
 					{#if canReserve(x) && data.ok}
 						{@const on = x.agentReserveGb != null}
-						{@const ready = x.agentRoomGb >= data.reserveGb}
+						{@const cur = x.agentReserveGb ?? 0}
+						{@const step = data.reserveStepGb}
+						{@const maxGb = Math.floor((x.budgetGb ?? 0) / step) * step}
+						{@const ready = on && x.agentRoomGb >= cur}
+						{@const busy = pendingHost === x.host || !x.reserveReady}
 						<form
 							method="POST"
 							action="?/reserve"
@@ -112,13 +118,15 @@
 							}}
 						>
 							<input type="hidden" name="host" value={x.host} />
-							<input type="hidden" name="on" value={on ? '0' : '1'} />
 							<button
 								type="submit"
+								name="gb"
+								value={on ? '' : String(Math.min(data.reserveGb, maxGb))}
 								class="switch"
 								role="switch"
 								aria-checked={on}
-								disabled={pendingHost === x.host || !x.reserveReady}
+								aria-label="로컬 에이전트 예약"
+								disabled={busy}
 								title={on ? '끄면 잡 대기열이 이 몫도 다시 쓴다' : `켜면 잡 대기열이 ${data.reserveGb}GB 를 비워 둔다 — 도는 잡은 그대로`}
 							>
 								<span class="knob"></span>
@@ -129,10 +137,18 @@
 									{#if !x.reserveReady}장부에 예약 칸이 아직 없다 — 대상 저장소의 잡 대기열 마이그레이션 뒤에 켤 수 있다
 									{:else if pendingHost === x.host}바꾸는 중…
 									{:else if !on}꺼짐 — 켜면 잡이 {data.reserveGb} GB 를 비워 둔다
-									{:else if ready}{gb(x.agentReserveGb)} GB 확보 · 지금 올릴 수 있다
-									{:else}{gb(x.agentReserveGb)} GB 예약 · 도는 잡이 끝나기를 기다리는 중(모델 자리 {gb(x.agentRoomGb)} / {data.reserveGb} GB){/if}
+									{:else if ready}{gb(cur)} GB 확보 · 지금 올릴 수 있다
+									{:else}{gb(cur)} GB 예약 · 도는 잡이 끝나기를 기다리는 중(모델 자리 {gb(x.agentRoomGb)} / {gb(cur)} GB){/if}
 								</span>
+								{#if on}<span class="muted need">Qwen4 {data.reserveGb} · 나노 {data.nanoNeedGb} GB 필요</span>{/if}
 							</div>
+							{#if on}
+								<div class="stepper" role="group" aria-label="예약 크기">
+									<button type="submit" name="gb" value={String(cur - step)} disabled={busy || cur - step < step} title={`${step}GB 줄이기`} aria-label={`${step}GB 줄이기`}>−</button>
+									<span class="step-val">{cur}<small>GB</small></span>
+									<button type="submit" name="gb" value={String(cur + step)} disabled={busy || cur + step > maxGb} title={`${step}GB 늘리기`} aria-label={`${step}GB 늘리기`}>+</button>
+								</div>
+							{/if}
 						</form>
 						{#if form && 'error' in form && form.host === x.host}<p class="reserve-err">{form.error}</p>{/if}
 					{/if}
@@ -266,6 +282,13 @@
 	.reserve.on { border-color: var(--seg-held); }
 	.reserve-text { display: grid; gap: 0.05rem; font-size: 0.82rem; line-height: 1.3; }
 	.reserve-text .muted { font-size: 0.78rem; }
+	.reserve-text .need { font-size: 0.72rem; }
+	.stepper { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; flex-shrink: 0; }
+	.stepper button { width: 1.6rem; height: 1.6rem; padding: 0; border: 1px solid var(--border-color); border-radius: 0.35rem; background: transparent; color: inherit; font-size: 1rem; line-height: 1; cursor: pointer; }
+	.stepper button:hover:not(:disabled) { border-color: var(--seg-held); }
+	.stepper button:disabled { opacity: 0.35; cursor: default; }
+	.step-val { min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9rem; }
+	.step-val small { margin-left: 0.1rem; font-weight: 400; font-size: 0.7rem; opacity: 0.7; }
 	.reserve-err { margin: -0.5rem 0 0.75rem; font-size: 0.78rem; color: var(--color-error); }
 	.switch { flex: none; position: relative; width: 36px; height: 20px; border-radius: 999px; border: none; padding: 0; cursor: pointer; background: var(--grid-color); transition: background 0.15s; }
 	.switch[aria-checked='true'] { background: var(--seg-held); }

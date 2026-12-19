@@ -2,10 +2,12 @@
 //   조회 실패는 빈 화면이 아니라 오류 띠로(«머신이 없다»와 구별). 클라이언트가 10초마다 `app:machines` 로 다시 부른다.
 // [WHY 2026-12-17] 사용자 «머신에 로컬 에이전트 예약 스위치» — 쓰기는 `reserve` 동작 하나(장부 agent_reserve_gb 한 칸).
 //   켜기 = Basalt 올리기 문턱(LOAD_NEED_GB)만큼 · 끄기 = 비움. 폼 동작이라 SvelteKit 이 같은 출처만 받는다.
+// [WHY 2026-12-19] 사용자 «로컬 에이전트 예약을 10GB 단위로 조절할수 있게» — 폼 칸 gb 하나로: 빈 값 = 끄기 · 숫자 = 그만큼 예약
+//   (스위치를 켜면 LOAD_NEED_GB · − · + 가 RESERVE_STEP_GB 씩). 단위 · 예산 확인은 setAgentReserve.
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { RESERVE_HOSTS, loadMachines, setAgentReserve } from '#lib/server/host-budget.ts';
-import { LOAD_NEED_GB } from '#lib/server/llm-backend.ts';
+import { RESERVE_HOSTS, RESERVE_STEP_GB, loadMachines, setAgentReserve } from '#lib/server/host-budget.ts';
+import { LOAD_NEED_GB, NANO_NEED_GB } from '#lib/server/llm-backend.ts';
 
 export const load: PageServerLoad = async ({ depends }) => {
 	depends('app:machines');
@@ -15,6 +17,8 @@ export const load: PageServerLoad = async ({ depends }) => {
 			machines: await loadMachines(),
 			reserveHosts: [...RESERVE_HOSTS] as string[],
 			reserveGb: LOAD_NEED_GB,
+			reserveStepGb: RESERVE_STEP_GB,
+			nanoNeedGb: NANO_NEED_GB,
 			serverNow: new Date().toISOString()
 		};
 	} catch (e) {
@@ -26,10 +30,11 @@ export const actions: Actions = {
 	reserve: async ({ request }) => {
 		const f = await request.formData();
 		const host = String(f.get('host') ?? '');
-		const on = f.get('on') === '1';
+		const raw = String(f.get('gb') ?? '').trim();
+		const gb = raw === '' ? null : Number(raw);
 		try {
-			await setAgentReserve(host, on ? LOAD_NEED_GB : null);
-			return { host, on };
+			await setAgentReserve(host, gb);
+			return { host, gb };
 		} catch (e) {
 			return fail(400, { host, error: String((e as Error)?.message ?? e) });
 		}

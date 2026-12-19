@@ -228,19 +228,39 @@ async function schedDb(envFile: string, urlKey: string): Promise<HostBudget[]> {
  *  맥은 빠진다 — 맥 예비(oMLX)의 메모리는 규약 밖 실측에 안 잡혀 «max(실측, 예약)» 셈이 맞지 않는다. */
 export const RESERVE_HOSTS = GPU_HOSTS;
 
+/** 에이전트 예약을 고르는 단위(GB) — 화면의 − · + 가 이만큼씩 움직인다. */
+export const RESERVE_STEP_GB = 10;
+
+/** 예약 GB 가 받을 만한가(순수 — 시험 대상). null = 받는다 · 문자열 = 거절 사유. 단위의 배수 · 한 단위 이상 · 그 호스트 예산 이하. */
+export function reserveGbError(gb: number, budgetGb: number | null): string | null {
+	if (!Number.isInteger(gb) || gb < RESERVE_STEP_GB || gb % RESERVE_STEP_GB !== 0) return `예약은 ${RESERVE_STEP_GB}GB 단위로 — ${gb}`;
+	if (budgetGb != null && gb > budgetGb) return `예약 ${gb}GB 가 예산 ${budgetGb}GB 보다 크다`;
+	return null;
+}
+
 /**
- * 로컬 에이전트 예약 켜기·끄기 — 장부 sched_hosts.agent_reserve_gb 한 칸만 쓴다(sched-db 대상만).
+ * 로컬 에이전트 예약 켜기·끄기·크기 — 장부 sched_hosts.agent_reserve_gb 한 칸만 쓴다(sched-db 대상만).
  * [WHY 2026-12-17] 사용자 «머신에 로컬 에이전트 사용 예약 스위치». 켜기 = gb(Basalt 올리기 문턱 LOAD_NEED_GB) · 끄기 = null.
  *   도는 잡은 건드리지 않는다 — 잡 대기열이 다음 입장부터 비켜 간다.
+ * [WHY 2026-12-19] 사용자 «로컬 에이전트 예약을 10GB 단위로 조절할수 있게» — 나노(70GB)처럼 문턱이 모델마다 달라 50 고정으로는 모자라거나
+ *   남는다 ⇒ gb 를 RESERVE_STEP_GB 단위로 받는다(예산을 넘으면 거절 — 넘게 잡으면 새 잡이 영영 못 들어간다).
  */
 export async function setAgentReserve(host: string, gb: number | null): Promise<void> {
 	if (!(RESERVE_HOSTS as readonly string[]).includes(host)) throw new Error(`에이전트 예약은 ${RESERVE_HOSTS.join(' · ')} 만 — ${host}`);
-	if (gb != null && !(gb > 0 && gb < 1000)) throw new Error(`예약 GB 가 잘못됐다: ${gb}`);
+	if (gb != null) {
+		const bad = reserveGbError(gb, null);
+		if (bad) throw new Error(bad);
+	}
 	const hb = targetConfig(null).host_budget;
 	if (hb.kind !== 'sched-db') throw new Error(`이 대상은 예약을 둘 장부가 없다(host_budget.kind = ${hb.kind})`);
 	const q = await db(hb.env_file, hb.url_key);
 	const name = hostCfg(host as GpuHost).sched;
-	const r = await q`update sched_hosts set agent_reserve_gb = ${gb}, updated_at = now() where host = ${name} returning host`;
-	if (!r.length) throw new Error(`장부에 ${name} 행이 없다`);
+	const row = await q<{ mem_budget_gb: number | null }[]>`select mem_budget_gb from sched_hosts where host = ${name}`;
+	if (!row.length) throw new Error(`장부에 ${name} 행이 없다`);
+	if (gb != null) {
+		const bad = reserveGbError(gb, num(row[0].mem_budget_gb));
+		if (bad) throw new Error(bad);
+	}
+	await q`update sched_hosts set agent_reserve_gb = ${gb}, updated_at = now() where host = ${name}`;
 	cache = null; // 고르기 예산 캐시를 비운다 — 다음 조회가 새 예약을 본다
 }
