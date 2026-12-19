@@ -8,8 +8,10 @@
 	//   GPU 호스트 카드마다 «에이전트 예약» 스위치(폼 동작 ?/reserve → 장부 agent_reserve_gb). 켜면 잡 대기열이 그 몫(LOAD_NEED_GB)을
 	//   비워 두고(규약 밖 = max(실측, 예약)), 막대에 빗금 조각 «에이전트 예약(비워 둠)»이 붙는다. 도는 잡은 그대로라 켠 직후엔
 	//   «모델 자리»가 문턱보다 작을 수 있다 — 잡이 끝나며 찬다(카드가 그 상태를 말한다).
-	// [WHY 2026-12-19] 사용자 «로컬 에이전트 예약을 10GB 단위로 조절할수 있게» — 켜져 있으면 − · + (RESERVE_STEP_GB 씩 · 한 단위 ~ 예산)로
-	//   크기를 고른다. 같은 폼의 칸 gb 하나(스위치 끄기 = 빈 값). «지금 올릴 수 있다» = 모델 자리 ≥ 고른 예약.
+	// [WHY 2026-12-19] 사용자 «로컬 에이전트 예약을 10GB 단위로 조절할수 있게» — 켜져 있으면 크기를 고른다(RESERVE_STEP_GB 씩 · 한 단위 ~ 예산).
+	//   «지금 올릴 수 있다» = 모델 자리 ≥ 고른 예약.
+	// [WHY 2026-12-19] 사용자 «- + 로 고치게 하지말고 스크롤바 같은걸로» — 10GB 눈금 슬라이더(input range). 끄는 동안은 값만 보이고
+	//   놓을 때(change) 한 번 보낸다. 눈금 밑에 모델 문턱(Qwen4 · 나노)을 적는다. 폼 칸: 스위치 = toggle(on · off) · 슬라이더 = gb.
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
@@ -19,6 +21,7 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	let pendingHost = $state<string | null>(null);
+	let drafts = $state<Record<string, number>>({}); // 끄는 중인 슬라이더 값(호스트별) — 놓으면 보내고 지운다(10초 갱신이 끄는 손을 되돌리지 않게)
 
 	let nowMs = $state(Date.now());
 	let auto = $state(true);
@@ -113,6 +116,7 @@
 								pendingHost = x.host;
 								return async ({ update }) => {
 									await update({ reset: false });
+									delete drafts[x.host];
 									pendingHost = null;
 								};
 							}}
@@ -120,8 +124,8 @@
 							<input type="hidden" name="host" value={x.host} />
 							<button
 								type="submit"
-								name="gb"
-								value={on ? '' : String(Math.min(data.reserveGb, maxGb))}
+								name="toggle"
+								value={on ? 'off' : 'on'}
 								class="switch"
 								role="switch"
 								aria-checked={on}
@@ -140,13 +144,38 @@
 									{:else if ready}{gb(cur)} GB 확보 · 지금 올릴 수 있다
 									{:else}{gb(cur)} GB 예약 · 도는 잡이 끝나기를 기다리는 중(모델 자리 {gb(x.agentRoomGb)} / {gb(cur)} GB){/if}
 								</span>
-								{#if on}<span class="muted need">Qwen4 {data.reserveGb} · 나노 {data.nanoNeedGb} GB 필요</span>{/if}
 							</div>
-							{#if on}
-								<div class="stepper" role="group" aria-label="예약 크기">
-									<button type="submit" name="gb" value={String(cur - step)} disabled={busy || cur - step < step} title={`${step}GB 줄이기`} aria-label={`${step}GB 줄이기`}>−</button>
-									<span class="step-val">{cur}<small>GB</small></span>
-									<button type="submit" name="gb" value={String(cur + step)} disabled={busy || cur + step > maxGb} title={`${step}GB 늘리기`} aria-label={`${step}GB 늘리기`}>+</button>
+							{#if on && maxGb > step}
+								{@const shown = drafts[x.host] ?? cur}
+								{@const at = (v: number) => (v - step) / (maxGb - step)}
+								<div class="slider">
+									<div class="slider-row">
+										<input
+											type="range"
+											name="gb"
+											min={step}
+											max={maxGb}
+											{step}
+											value={shown}
+											list={`reserve-ticks-${x.host}`}
+											disabled={busy}
+											aria-label="예약 크기(GB)"
+											aria-valuetext={`${shown} GB`}
+											oninput={(e) => (drafts[x.host] = Number(e.currentTarget.value))}
+											onchange={(e) => e.currentTarget.form?.requestSubmit()}
+										/>
+										<span class="step-val" class:draft={drafts[x.host] != null && drafts[x.host] !== cur}>{shown}<small>GB</small></span>
+									</div>
+									<datalist id={`reserve-ticks-${x.host}`}>
+										{#each Array.from({ length: maxGb / step }, (_, i) => (i + 1) * step) as v (v)}<option value={v}></option>{/each}
+									</datalist>
+									<div class="marks" aria-hidden="true">
+										<span style:--at={0}>{step}</span>
+										{#each [{ v: data.reserveGb, label: 'Qwen4' }, { v: data.nanoNeedGb, label: '나노' }].filter((m) => m.v > step && m.v < maxGb) as m (m.label)}
+											<span class="model" class:met={shown >= m.v} style:--at={at(m.v)}>{m.label} {m.v}</span>
+										{/each}
+										<span style:--at={1}>{maxGb}</span>
+									</div>
 								</div>
 							{/if}
 						</form>
@@ -280,15 +309,21 @@
 
 	.reserve { display: flex; align-items: center; gap: 0.6rem; margin: -0.2rem 0 0.75rem; padding: 0.45rem 0.6rem; border: 1px solid var(--border-color); border-radius: 0.5rem; }
 	.reserve.on { border-color: var(--seg-held); }
-	.reserve-text { display: grid; gap: 0.05rem; font-size: 0.82rem; line-height: 1.3; }
+	.reserve-text { flex: 1; min-width: 0; display: grid; gap: 0.05rem; font-size: 0.82rem; line-height: 1.3; }
 	.reserve-text .muted { font-size: 0.78rem; }
-	.reserve-text .need { font-size: 0.72rem; }
-	.stepper { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; flex-shrink: 0; }
-	.stepper button { width: 1.6rem; height: 1.6rem; padding: 0; border: 1px solid var(--border-color); border-radius: 0.35rem; background: transparent; color: inherit; font-size: 1rem; line-height: 1; cursor: pointer; }
-	.stepper button:hover:not(:disabled) { border-color: var(--seg-held); }
-	.stepper button:disabled { opacity: 0.35; cursor: default; }
-	.step-val { min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9rem; }
+	.reserve { flex-wrap: wrap; }
+	.slider { flex-basis: 100%; display: grid; gap: 0.1rem; padding: 0.15rem 0 0.05rem; }
+	.slider-row { display: flex; align-items: center; gap: 0.6rem; }
+	.slider input[type='range'] { flex: 1; min-width: 0; margin: 0; accent-color: var(--seg-held); cursor: pointer; }
+	.slider input[type='range']:disabled { cursor: progress; opacity: 0.6; }
+	.step-val { min-width: 3.4rem; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9rem; }
+	.step-val.draft { color: var(--seg-held); }
 	.step-val small { margin-left: 0.1rem; font-weight: 400; font-size: 0.7rem; opacity: 0.7; }
+	/* 눈금 글자 — 엄지(약 16px)의 가운데에 맞춘다: 왼끝 8px + (폭 − 16px) × 비율. 값 칸(3.4rem + 간격)만큼 오른쪽이 짧다 */
+	.marks { position: relative; height: 1rem; margin-right: calc(3.4rem + 0.6rem); font-size: 0.68rem; color: var(--text-secondary); }
+	.marks span { position: absolute; left: calc(8px + (100% - 16px) * var(--at)); transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+	.marks .model { font-weight: 600; }
+	.marks .model.met { color: var(--seg-held); opacity: 1; }
 	.reserve-err { margin: -0.5rem 0 0.75rem; font-size: 0.78rem; color: var(--color-error); }
 	.switch { flex: none; position: relative; width: 36px; height: 20px; border-radius: 999px; border: none; padding: 0; cursor: pointer; background: var(--grid-color); transition: background 0.15s; }
 	.switch[aria-checked='true'] { background: var(--seg-held); }
