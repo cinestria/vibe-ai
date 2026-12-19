@@ -1,6 +1,6 @@
 // [WHY 2026-12-10] 작업 호스트 상자의 글자 — 맥 예비(hosts/mac-llm) «올라감»/«내려감» · Basalt 말(«올라감»/«올리는 중»/«대기»/«닿지 않음»)은 그대로.
 import { describe, expect, it } from 'vitest';
-import { LLM_HOSTS, hostAllowed, hostForModel, hostOptionLabel, modelOptionLabel, thinkForModel } from './llm-hosts';
+import { LLM_HOSTS, defaultModel, hostAllowed, hostForModel, hostOptionLabel, modelOptionLabel, settleModel, thinkForModel } from './llm-hosts';
 
 const MAC_LABEL = LLM_HOSTS.find((h) => h.v === 'mac')!.label;
 const hosts = [
@@ -82,5 +82,25 @@ describe('thinkForModel', () => {
 		expect(thinkForModel('false', 'qwen4-35b-a3b', 'mistral-5-nano')).toBe('false');
 		expect(thinkForModel('high', 'mistral-5-nano', 'qwen4-35b-a3b')).toBe('high');
 		expect(thinkForModel('medium', 'qwen4-35b-a3b', 'qwen4-35b-a3b')).toBe('medium');
+	});
+});
+
+// [WHY 2026-12-19] 사용자 «나노를 디폴트 모델로 만들어줘»
+describe('기본 모델 = 나노', () => {
+	const qwen = { name: 'qwen4-35b-a3b', ctx: 1048576, vision: true };
+	const nano = { name: 'mistral-5-nano', ctx: 1048576, vision: true, hosts: ['gpu1', 'gpu2'] };
+	it('나노가 목록에 있으면 나노 · 없으면 첫 모델', () => {
+		expect(defaultModel([qwen, nano])).toBe('mistral-5-nano');
+		expect(defaultModel([qwen])).toBe('qwen4-35b-a3b');
+		expect(defaultModel([])).toBe('');
+	});
+	it('고른 모델이 없으면 나노로 — 생각 · 호스트도 맞춘다', () => {
+		expect(settleModel({ model: '', think: 'low', llmHost: 'auto' }, [qwen, nano])).toEqual({ model: 'mistral-5-nano', think: 'low', llmHost: 'auto' });
+		expect(settleModel({ model: 'gone', think: 'high', llmHost: 'mac' }, [qwen, nano])).toEqual({ model: 'mistral-5-nano', think: 'low', llmHost: 'auto' });
+		// 나노가 없는 묶음 — Qwen 으로 가고 나노 기본 생각(low)은 Qwen 기본(high)으로
+		expect(settleModel({ model: '', think: 'low', llmHost: 'mac' }, [qwen])).toEqual({ model: 'qwen4-35b-a3b', think: 'high', llmHost: 'mac' });
+	});
+	it('고른 모델이 목록에 있으면 그대로', () => {
+		expect(settleModel({ model: 'qwen4-35b-a3b', think: 'medium', llmHost: 'gpu1' }, [qwen, nano])).toEqual({ model: 'qwen4-35b-a3b', think: 'medium', llmHost: 'gpu1' });
 	});
 });

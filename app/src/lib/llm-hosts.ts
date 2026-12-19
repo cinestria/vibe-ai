@@ -58,3 +58,17 @@ export function defaultThink(model: string): string {
 export function thinkForModel(think: string, prevModel: string, nextModel: string): string {
 	return think === defaultThink(prevModel) ? defaultThink(nextModel) : think;
 }
+// [WHY 2026-12-19] 사용자 «나노를 디폴트 모델로 만들어줘» — 고른 모델이 없거나 목록에 없으면 나노(목록에 있을 때) · 없으면 첫 모델.
+export function defaultModel(models: readonly { name: string }[]): string {
+	return models.some((m) => m.name === NANO_MODEL) ? NANO_MODEL : (models[0]?.name ?? '');
+}
+/** 목록을 받은 뒤 고른 모델이 쓸 수 있는지 보고, 아니면 기본 모델로 — 생각 수준도 앞 모델의 기본값 그대로면 따라 바꾸고,
+ *  작업 호스트가 그 모델이 안 도는 곳이면 자동으로. */
+export function settleModel(
+	cur: { model: string; think: string; llmHost: string },
+	models: LlmModelInfo[]
+): { model: string; think: string; llmHost: string } {
+	if (cur.model && models.some((m) => m.name === cur.model)) return { model: cur.model, think: cur.think, llmHost: cur.llmHost };
+	const next = defaultModel(models);
+	return { model: next, think: thinkForModel(cur.think, cur.model || NANO_MODEL, next), llmHost: hostForModel(cur.llmHost, next, models) };
+}

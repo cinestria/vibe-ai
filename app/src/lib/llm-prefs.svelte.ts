@@ -5,11 +5,14 @@
 export const STORE = 'llm-backend:v1';
 /** 생각 기본값을 바꾼 판 — 저장분의 thinkRev 가 이 값과 다르면 저장된 think 를 무시하고 새 기본(high)을 쓴다. */
 export const THINK_REV = 2;
+/** [WHY 2026-12-19] 사용자 «나노를 디폴트 모델로 만들어줘» — 기본 모델을 바꾼 판. 저장분의 modelRev 가 이 값과 다르면 저장된 모델(예전 기본
+ *  Qwen4)을 한 번만 무시하고 새 기본(나노 · 목록에 없으면 첫 모델 — llm-hosts settleModel)을 쓴다. 그 뒤 사람이 고른 값은 그대로. */
+export const MODEL_REV = 1;
 export const THINKS = [
 	{ v: 'false', label: '생각 끔 · 빠름' },
-	{ v: 'low', label: '생각 low' },
+	{ v: 'low', label: '생각 low · 나노 기본' },
 	{ v: 'medium', label: '생각 medium' },
-	{ v: 'high', label: '생각 high · 기본' }
+	{ v: 'high', label: '생각 high · Qwen 기본' }
 ];
 // [WHY 2026-12-10] 사용자 «헤더에 컨텍스트 자동압축 UI · 128k~1M». Claude Code 가 대화를 요약해 줄이는 기준(토큰) —
 //   모델 한도(Basalt 1M)는 그대로 두고 «언제 압축하나»만 고른다. 서버 → bin/llm-local QWEN_LOCAL_COMPACT → CLAUDE_CODE_AUTO_COMPACT_WINDOW.
@@ -24,18 +27,19 @@ export { KOREAN_ONLY } from './llm-korean';
 
 // [WHY 2026-12-10] 작업 호스트 선택지 + 상자 글자 = 순수 모듈(#lib/llm-hosts · vitest llm-hosts.test.ts) — 여기서 다시 내보낸다
 //   (Chat · Code import 는 그대로). 맥 예비('맥 · 느린 예비 · 64K')는 «올라감»/«내려감» — hostOptionLabel 의 mac 분기.
-import { LLM_HOSTS } from './llm-hosts';
+import { LLM_HOSTS, NANO_MODEL, thinkForModel } from './llm-hosts';
 import type { LlmHostPref } from './llm-hosts';
 import type { SchedPrefs } from './agent-schedule';
-export { LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, thinkForModel } from './llm-hosts';
+export { LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, thinkForModel, settleModel } from './llm-hosts';
 export type { LlmHostPref, LlmHostState, LlmModelInfo } from './llm-hosts';
 
 export const prefs = $state({
 	llmHost: 'auto' as LlmHostPref,
-	model: '',
+	model: '', // 비면 목록을 받은 뒤 settleModel 이 나노(기본)로
 	// [WHY 2026-12-15] 사용자 «Qwen 은 앞으로 high 를 기본으로». 실측(gpu1 · 어려운 수학 18문제 × 3회): medium 45/54 → high 52/54,
 	//   high · xhigh · max 는 못 가름(52 · 52 · 53) · 코딩 12문제 × 3회는 단계를 올릴수록 오히려 나빠짐(max 27/36) ⇒ high 가 천장 직전.
-	think: 'high',
+	// [WHY 2026-12-19] 기본 모델이 나노라 기본 생각도 나노의 기본(low · defaultThink). Qwen 으로 바꾸면 thinkForModel 이 high 로.
+	think: 'low',
 	mathOn: true,
 	koreanOnly: true,
 	webOn: true,
@@ -48,10 +52,13 @@ export function loadPrefs() {
 	try {
 		const s = JSON.parse(localStorage.getItem(STORE) ?? 'null');
 		if (!s) return;
-		if (typeof s.model === 'string') prefs.model = s.model;
+		const modelKept = s.modelRev === MODEL_REV;
+		if (modelKept && typeof s.model === 'string') prefs.model = s.model;
 		// [WHY 2026-12-15] 기본값을 high 로 올린 날 한 번만 저장분 think 를 무시한다 — 예전 기본(false)이 저장돼 있어 새 기본이 안 먹었다.
 		//   thinkRev 가 THINK_REV 인 저장분(=그 뒤 사용자가 고른 값)은 그대로 쓴다.
 		if (s.thinkRev === THINK_REV && THINKS.some((t) => t.v === s.think)) prefs.think = s.think;
+		// 모델을 새 기본(나노)으로 돌리는 한 번 — 저장된 생각이 저장된 모델의 기본값 그대로면 나노의 기본으로 따라 바꾼다.
+		if (!modelKept && typeof s.model === 'string' && s.model) prefs.think = thinkForModel(prefs.think, s.model, NANO_MODEL);
 		if (typeof s.mathOn === 'boolean') prefs.mathOn = s.mathOn;
 		if (typeof s.koreanOnly === 'boolean') prefs.koreanOnly = s.koreanOnly;
 		if (typeof s.webOn === 'boolean') prefs.webOn = s.webOn;
@@ -74,7 +81,7 @@ export function headerSchedPrefs(chat: boolean): SchedPrefs {
 export function savePrefs(extra?: Record<string, unknown>) {
 	try {
 		const s = JSON.parse(localStorage.getItem(STORE) ?? 'null') ?? {};
-		Object.assign(s, { model: prefs.model, think: prefs.think, thinkRev: THINK_REV, mathOn: prefs.mathOn, koreanOnly: prefs.koreanOnly, webOn: prefs.webOn, paintOn: prefs.paintOn, llmHost: prefs.llmHost, compact: prefs.compact }, extra);
+		Object.assign(s, { model: prefs.model, modelRev: MODEL_REV, think: prefs.think, thinkRev: THINK_REV, mathOn: prefs.mathOn, koreanOnly: prefs.koreanOnly, webOn: prefs.webOn, paintOn: prefs.paintOn, llmHost: prefs.llmHost, compact: prefs.compact }, extra);
 		localStorage.setItem(STORE, JSON.stringify(s));
 	} catch {
 		/* 저장 실패는 조용히 */

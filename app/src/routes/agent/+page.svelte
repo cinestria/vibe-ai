@@ -38,6 +38,7 @@
 		hostAllowed,
 		hostForModel,
 		thinkForModel,
+		settleModel,
 		modelOptionLabel,
 		prefs,
 		loadPrefs,
@@ -898,7 +899,7 @@
 			.then((j) => {
 				if (!j?.models?.length) return;
 				llmModels = j.models;
-				if (!llmModels.some((m) => m.name === prefs.model)) prefs.model = llmModels[0].name;
+				Object.assign(prefs, settleModel(prefs, llmModels)); // [WHY 2026-12-19] 기본 = 나노(#lib/llm-hosts defaultModel)
 				savePrefs();
 			})
 			.catch(() => {
@@ -1035,7 +1036,7 @@
 				</span>
 			{:else}
 				<span
-					>Qwen4({hostName('gpu1')} · {hostName('gpu2')})가 새 워크트리에서 작업 → 서버가 커밋·푸시 · 메모리 읽기 전용 · 확인
+					>{prefs.model === 'mistral-5-nano' ? '미스트랄 5 나노' : 'Qwen4'}({hostName('gpu1')} · {hostName('gpu2')})가 새 워크트리에서 작업 → 서버가 커밋·푸시 · 메모리 읽기 전용 · 확인
 					명령은 승인 카드</span
 				>
 			{/if}

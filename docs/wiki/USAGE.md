@@ -17,7 +17,7 @@
 | 새 작업 | 엔터를 치면 바로 그 실행의 대화로 넘어간다 — 서버는 지시를 기록하고 곧바로 답하며, 작업 공간 준비(아래)는 뒤에서 한다(«📁 작업 공간 준비 중…»). 그사이 보낸 지시는 대기열에 쌓이고, 중지하면 준비가 끝나도 턴을 시작하지 않는다. 보내기가 실패하면 쓴 글이 입력창에 돌아온다 |
 | 작업 공간 | 실행마다 실행 폴더 `sandbox/<id>/` — 안에 작업 워크트리 `<대상 이름>/`(`local/<id>` · origin/main 에서 갈라짐)·`tmp/`(OPERATIONS «실행 폴더 구조» · 옛 실행은 `wt/<id>` 그대로) + node_modules APFS 클론 + 런 시험 DB |
 | 작업 호스트 | 헤더 셀렉트 — 자동 = 배분(OPERATIONS) · 지정(gpu1 · gpu2 — 화면에는 `machine.json` 의 실제 이름) = 그 호스트만(못 쓰면 다른 호스트로 넘기지 않음). 맥 예비(`QWEN_LOCAL_HOST=mac`)는 **CLI 전용** — 화면 셀렉트에 없다 |
-| 모델 | 헤더 셀렉트(Chat 과 같은 목록 · `/api/llm/status` models) — Qwen4(Basalt · 어느 호스트든) · 미스트랄 5 나노(gpu2 전용 · 머신 설정에 있을 때만). 나노를 고르면 작업 호스트의 다른 머신 · 맥은 막히고, 고른 호스트가 안 되면 자동으로 돌아간다. 꺼져 있으면 첫 지시가 띄운다(약 2분 · OPERATIONS «gpu2 미스트랄 5 나노») |
+| 모델 | 헤더 셀렉트(Chat 과 같은 목록 · `/api/llm/status` models) — 미스트랄 5 나노(**기본** · 나노가 깔린 상자 전용 · 머신 설정에 있을 때만) · Qwen4(Basalt · 어느 호스트든). 고른 모델이 없거나 목록에 없으면 나노(없는 묶음이면 첫 모델 · `#lib/llm-hosts` `settleModel`) — 기본을 나노로 바꾼 날(2026-12-19) 저장된 모델을 한 번만 무시했고(`modelRev`), 그 뒤 고른 값은 그대로 남는다. 터미널 `bin/llm-local` 의 기본(`QWEN_LOCAL_MODEL` 없을 때)은 Qwen4 그대로. 나노를 고르면 나노가 없는 호스트 · 맥은 막히고, 고른 호스트가 안 되면 자동으로 돌아간다. 꺼져 있으면 첫 지시가 띄운다(약 2분 · OPERATIONS «gpu2 미스트랄 5 나노») |
 | 생각 수준 | 헤더 셀렉트(Chat 과 같은 값) — Claude Code `--effort` 로 넘긴다(`bin/llm-local` `QWEN_LOCAL_THINK`): 끔 · low → low · medium → medium · high → high. Claude Code 에는 «생각 끔»이 없어 끔도 low 다. Qwen4(Basalt)는 medium 을 high 로 받는다. 나노는 medium 이 없어 medium 도 low. 기본 = Qwen high · 나노 low — 모델을 바꿀 때 생각 수준이 앞 모델의 기본값 그대로면 새 모델의 기본값으로 따라간다(사람이 고른 다른 값은 그대로) |
 | 실제 호스트 표시 | 호스트 셀렉트 옆 «→ 호스트» = 이 실행의 마지막 턴이 실제로 돈 머신(서버 로그 «LLM 호스트») |
 | 이어서 지시 | 같은 워크트리 · 같은 대화(`--resume`) |

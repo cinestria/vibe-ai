@@ -34,7 +34,7 @@
 	import { hostName } from '#lib/host-names.svelte.ts';
 	import { ImageAttacher, imgSrc } from '#lib/image-attach.svelte.ts';
 	import ImageViewer from '#lib/components/ImageViewer.svelte';
-	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, thinkForModel, modelOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
+	import { STORE, THINKS, KOREAN_ONLY, LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, thinkForModel, settleModel, modelOptionLabel, prefs, loadPrefs, savePrefs, headerSchedPrefs } from '#lib/llm-prefs.svelte.ts';
 	// [WHY 2026-12-17] 사용자 «Chat 탭에도 만들어줘»(Code 탭의 예약 작업) — 사이드바 «예약» 탭 · 본문 상세 · 만들기 창은 Code 와 같은 컴포넌트(kind='chat').
 	//   예약이 만든 대화는 «대화» 목록에 없다가 사람이 이어서 물으면 오른다(#lib/llm-chat-fold inChatList) — 서버 = #lib/server/llm-schedule.
 	import AgentScheduleView from '#lib/components/AgentScheduleView.svelte';
@@ -150,7 +150,7 @@
 			const j = await r.json();
 			if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
 			status = j;
-			if (!prefs.model || !j.models.some((m: { name: string }) => m.name === prefs.model)) prefs.model = j.models[0]?.name ?? '';
+			Object.assign(prefs, settleModel(prefs, j.models)); // [WHY 2026-12-19] 기본 = 나노(#lib/llm-hosts defaultModel)
 		} catch (e) {
 			statusErr = String((e as Error).message ?? e);
 		} finally {
