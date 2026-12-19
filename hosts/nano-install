@@ -11,6 +11,7 @@
 #   바꿨다(근거 = hosts/nano/nano-args.sh). 단계(이미 된 것은 건너뛴다): ① 묶음 확인 ② 묶음과 같은 커밋의 Basalt 소스(변환기)
 #   ③ 무게(고정 판 · 63GB) ④ 팩 변환(약 2분) ⑤ serve.sh · 유닛 · 유휴 타이머.
 #   🔑 메모리: 떠 있으면 무게 52GiB + KV — 앱은 그 호스트의 모델 자리가 넉넉할 때만 띄운다(llm-backend SERVICES.nano.needGb).
+#   뜨기 직전 파일 캐시를 비운다(ExecStartPre hosts/nano/nano-drop-cache.sh · 암호 없는 sudo — 없으면 경고만).
 # 사용: hosts/nano-install gpu2   (처음엔 무게 받기로 10분 남짓)
 set -euo pipefail
 H="${1:-}"
@@ -24,7 +25,7 @@ REL="${NANO_DIR#\~/}"   # scp 는 홈 기준 상대 경로로
 [ "$REL" != "$NANO_DIR" ] || [[ "$NANO_DIR" = /* ]] || { echo "❌ hosts.$H.nano 는 ~/… 또는 절대 경로" >&2; exit 2; }
 
 ssh "$SSH_H" "mkdir -p '$REL'"
-scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/nano-idle.sh" "$SSH_H:$REL/"
+scp -q "$ROOT/hosts/nano/nano-args.sh" "$ROOT/hosts/nano/nano-idle.sh" "$ROOT/hosts/nano/nano-drop-cache.sh" "$SSH_H:$REL/"
 
 ssh "$SSH_H" "D='$REL' UNITS='$UNITS_H' BASALT_VERSION_DIR='$BASALT_VERSION_DIR' bash -s" <<'REMOTE'
 set -euo pipefail
@@ -64,7 +65,7 @@ if [ ! -f "$STAMP" ] || [ ! -f "$P" ]; then
 fi
 
 echo "── ⑤ serve.sh · 유닛 $UNITS-nano · 유휴 타이머"
-chmod +x "$D/nano-idle.sh"
+chmod +x "$D/nano-idle.sh" "$D/nano-drop-cache.sh"
 cat >"$D/serve.sh" <<EOF
 #!/usr/bin/env bash
 # 정본 = vibe-ai hosts/nano-install — 고치지 말고 설치기를 다시 돌린다.
@@ -78,6 +79,8 @@ cat >"$U/$UNITS-nano.service" <<EOF
 Description=미스트랄 5 나노 Basalt 127.0.0.1:8095 (필요할 때 · 정본 = vibe-ai hosts/nano-install)
 
 [Service]
+# 뜨기 전 파일 캐시 비우기 — GB10 의 cudaMemGetInfo 가 캐시를 «쓰는 중»으로 세어 Basalt 가 카드 몫을 작게 잡는다(nano-drop-cache.sh)
+ExecStartPre=-/bin/bash $D/nano-drop-cache.sh
 ExecStart=/bin/bash $D/serve.sh
 Restart=on-failure
 RestartSec=30
