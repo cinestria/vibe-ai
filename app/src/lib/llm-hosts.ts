@@ -52,6 +52,7 @@ export function modelOptionLabel(m: LlmModelInfo, name: (h: string) => string = 
 //   Qwen 은 high 가 기본(12-15 결정). 생각 수준은 Chat · Code 가 같이 쓰는 값 하나라, 모델을 바꿀 때 그 값이 앞 모델의 기본값 그대로면
 //   새 모델의 기본값으로 따라 바꾸고, 사람이 고른 다른 값은 그대로 둔다.
 export const NANO_MODEL = 'mistral-5-nano';
+export const QWEN_MODEL = 'qwen4-35b-a3b';
 export function defaultThink(model: string): string {
 	return model === NANO_MODEL ? 'low' : 'high';
 }
@@ -59,16 +60,19 @@ export function thinkForModel(think: string, prevModel: string, nextModel: strin
 	return think === defaultThink(prevModel) ? defaultThink(nextModel) : think;
 }
 // [WHY 2026-12-19] 사용자 «나노를 디폴트 모델로 만들어줘» — 고른 모델이 없거나 목록에 없으면 나노(목록에 있을 때) · 없으면 첫 모델.
-export function defaultModel(models: readonly { name: string }[]): string {
-	return models.some((m) => m.name === NANO_MODEL) ? NANO_MODEL : (models[0]?.name ?? '');
+// [WHY 2026-12-20] 사용자 «코드에는 Qwen 처럼 코딩용으로 학습된 버전을 … 코드는 Qwen을 기본모델로» — 저장소 과제 10개에서 Qwen4 가
+//   나노와 같거나 조금 낫고(91/104 대 87/104) 3~4배 빨리 끝냈다(TRIED). 기본은 화면마다: Chat = 나노 · Code = Qwen4(prefer).
+export function defaultModel(models: readonly { name: string }[], prefer: string = NANO_MODEL): string {
+	return models.some((m) => m.name === prefer) ? prefer : (models[0]?.name ?? '');
 }
 /** 목록을 받은 뒤 고른 모델이 쓸 수 있는지 보고, 아니면 기본 모델로 — 생각 수준도 앞 모델의 기본값 그대로면 따라 바꾸고,
  *  작업 호스트가 그 모델이 안 도는 곳이면 자동으로. */
 export function settleModel(
 	cur: { model: string; think: string; llmHost: string },
-	models: LlmModelInfo[]
+	models: LlmModelInfo[],
+	prefer: string = NANO_MODEL
 ): { model: string; think: string; llmHost: string } {
 	if (cur.model && models.some((m) => m.name === cur.model)) return { model: cur.model, think: cur.think, llmHost: cur.llmHost };
-	const next = defaultModel(models);
-	return { model: next, think: thinkForModel(cur.think, cur.model || NANO_MODEL, next), llmHost: hostForModel(cur.llmHost, next, models) };
+	const next = defaultModel(models, prefer);
+	return { model: next, think: thinkForModel(cur.think, cur.model || prefer, next), llmHost: hostForModel(cur.llmHost, next, models) };
 }

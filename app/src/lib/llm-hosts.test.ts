@@ -100,6 +100,13 @@ describe('기본 모델 = 나노', () => {
 		// 나노가 없는 묶음 — Qwen 으로 가고 나노 기본 생각(low)은 Qwen 기본(high)으로
 		expect(settleModel({ model: '', think: 'low', llmHost: 'mac' }, [qwen])).toEqual({ model: 'qwen4-35b-a3b', think: 'high', llmHost: 'mac' });
 	});
+	// [WHY 2026-12-20] 사용자 «코드는 Qwen을 기본모델로» — Code 는 prefer = Qwen4
+	it('prefer 를 주면 그 모델이 기본 — 생각도 그 모델의 기본으로', () => {
+		expect(defaultModel([qwen, nano], 'qwen4-35b-a3b')).toBe('qwen4-35b-a3b');
+		expect(defaultModel([nano], 'qwen4-35b-a3b')).toBe('mistral-5-nano');
+		expect(settleModel({ model: '', think: 'high', llmHost: 'auto' }, [nano, qwen], 'qwen4-35b-a3b')).toEqual({ model: 'qwen4-35b-a3b', think: 'high', llmHost: 'auto' });
+		expect(settleModel({ model: '', think: 'high', llmHost: 'auto' }, [nano], 'qwen4-35b-a3b')).toEqual({ model: 'mistral-5-nano', think: 'low', llmHost: 'auto' });
+	});
 	it('고른 모델이 목록에 있으면 그대로', () => {
 		expect(settleModel({ model: 'qwen4-35b-a3b', think: 'medium', llmHost: 'gpu1' }, [qwen, nano])).toEqual({ model: 'qwen4-35b-a3b', think: 'medium', llmHost: 'gpu1' });
 	});

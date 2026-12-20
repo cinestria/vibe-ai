@@ -27,11 +27,20 @@ export { KOREAN_ONLY } from './llm-korean';
 
 // [WHY 2026-12-10] 작업 호스트 선택지 + 상자 글자 = 순수 모듈(#lib/llm-hosts · vitest llm-hosts.test.ts) — 여기서 다시 내보낸다
 //   (Chat · Code import 는 그대로). 맥 예비('맥 · 느린 예비 · 64K')는 «올라감»/«내려감» — hostOptionLabel 의 mac 분기.
-import { LLM_HOSTS, NANO_MODEL, thinkForModel } from './llm-hosts';
+import { LLM_HOSTS, NANO_MODEL, QWEN_MODEL, defaultThink, thinkForModel } from './llm-hosts';
 import type { LlmHostPref } from './llm-hosts';
 import type { SchedPrefs } from './agent-schedule';
 export { LLM_HOSTS, hostOptionLabel, hostAllowed, hostForModel, modelOptionLabel, thinkForModel, settleModel } from './llm-hosts';
 export type { LlmHostPref, LlmHostState, LlmModelInfo } from './llm-hosts';
+
+// [WHY 2026-12-20] 사용자 «코드는 Qwen을 기본모델로» — 모델 · 생각은 화면마다 따로 산다: Chat = `model`/`think`(기본 나노 · low),
+//   Code = `codeModel`/`codeThink`(기본 Qwen4 · high). 나머지(호스트 · 체크박스 · 압축)는 예전처럼 두 화면이 같이 쓴다.
+export type PrefPage = 'chat' | 'code';
+let page: PrefPage = 'chat';
+/** 화면의 기본 모델 — 목록을 받은 뒤 settleModel(prefs, models, pageModel()) 로 넘긴다. */
+export function pageModel(p: PrefPage = page): string {
+	return p === 'code' ? QWEN_MODEL : NANO_MODEL;
+}
 
 export const prefs = $state({
 	llmHost: 'auto' as LlmHostPref,
@@ -48,17 +57,26 @@ export const prefs = $state({
 });
 
 /** 저장분 적용 — 없는 키·깨진 값은 기본값 유지(호출처는 onMount 에서). */
-export function loadPrefs() {
+export function loadPrefs(p: PrefPage = 'chat') {
+	page = p;
+	// 두 화면이 같은 prefs 를 쓰므로 화면을 옮길 때마다 그 화면의 모델 · 생각(없으면 그 화면의 기본)으로 다시 맞춘다.
+	prefs.model = '';
+	prefs.think = defaultThink(pageModel(p));
 	try {
 		const s = JSON.parse(localStorage.getItem(STORE) ?? 'null');
 		if (!s) return;
-		const modelKept = s.modelRev === MODEL_REV;
-		if (modelKept && typeof s.model === 'string') prefs.model = s.model;
-		// [WHY 2026-12-15] 기본값을 high 로 올린 날 한 번만 저장분 think 를 무시한다 — 예전 기본(false)이 저장돼 있어 새 기본이 안 먹었다.
-		//   thinkRev 가 THINK_REV 인 저장분(=그 뒤 사용자가 고른 값)은 그대로 쓴다.
-		if (s.thinkRev === THINK_REV && THINKS.some((t) => t.v === s.think)) prefs.think = s.think;
-		// 모델을 새 기본(나노)으로 돌리는 한 번 — 저장된 생각이 저장된 모델의 기본값 그대로면 나노의 기본으로 따라 바꾼다.
-		if (!modelKept && typeof s.model === 'string' && s.model) prefs.think = thinkForModel(prefs.think, s.model, NANO_MODEL);
+		if (p === 'code') {
+			if (typeof s.codeModel === 'string') prefs.model = s.codeModel;
+			if (THINKS.some((t) => t.v === s.codeThink)) prefs.think = s.codeThink;
+		} else {
+			const modelKept = s.modelRev === MODEL_REV;
+			if (modelKept && typeof s.model === 'string') prefs.model = s.model;
+			// [WHY 2026-12-15] 기본값을 high 로 올린 날 한 번만 저장분 think 를 무시한다 — 예전 기본(false)이 저장돼 있어 새 기본이 안 먹었다.
+			//   thinkRev 가 THINK_REV 인 저장분(=그 뒤 사용자가 고른 값)은 그대로 쓴다.
+			if (s.thinkRev === THINK_REV && THINKS.some((t) => t.v === s.think)) prefs.think = s.think;
+			// 모델을 새 기본(나노)으로 돌리는 한 번 — 저장된 생각이 저장된 모델의 기본값 그대로면 나노의 기본으로 따라 바꾼다.
+			if (!modelKept && typeof s.model === 'string' && s.model) prefs.think = thinkForModel(prefs.think, s.model, NANO_MODEL);
+		}
 		if (typeof s.mathOn === 'boolean') prefs.mathOn = s.mathOn;
 		if (typeof s.koreanOnly === 'boolean') prefs.koreanOnly = s.koreanOnly;
 		if (typeof s.webOn === 'boolean') prefs.webOn = s.webOn;
@@ -81,7 +99,8 @@ export function headerSchedPrefs(chat: boolean): SchedPrefs {
 export function savePrefs(extra?: Record<string, unknown>) {
 	try {
 		const s = JSON.parse(localStorage.getItem(STORE) ?? 'null') ?? {};
-		Object.assign(s, { model: prefs.model, modelRev: MODEL_REV, think: prefs.think, thinkRev: THINK_REV, mathOn: prefs.mathOn, koreanOnly: prefs.koreanOnly, webOn: prefs.webOn, paintOn: prefs.paintOn, llmHost: prefs.llmHost, compact: prefs.compact }, extra);
+		const mt = page === 'code' ? { codeModel: prefs.model, codeThink: prefs.think } : { model: prefs.model, modelRev: MODEL_REV, think: prefs.think, thinkRev: THINK_REV };
+		Object.assign(s, mt, { mathOn: prefs.mathOn, koreanOnly: prefs.koreanOnly, webOn: prefs.webOn, paintOn: prefs.paintOn, llmHost: prefs.llmHost, compact: prefs.compact }, extra);
 		localStorage.setItem(STORE, JSON.stringify(s));
 	} catch {
 		/* 저장 실패는 조용히 */

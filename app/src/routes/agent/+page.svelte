@@ -42,6 +42,7 @@
 		modelOptionLabel,
 		prefs,
 		loadPrefs,
+		pageModel,
 		savePrefs,
 		headerSchedPrefs,
 		type LlmHostState
@@ -889,7 +890,7 @@
 	});
 
 	onMount(() => {
-		loadPrefs();
+		loadPrefs('code');
 		const hostTimer = setInterval(
 			() => document.visibilityState === 'visible' && loadHosts(),
 			15_000
@@ -899,7 +900,7 @@
 			.then((j) => {
 				if (!j?.models?.length) return;
 				llmModels = j.models;
-				Object.assign(prefs, settleModel(prefs, llmModels)); // [WHY 2026-12-19] 기본 = 나노(#lib/llm-hosts defaultModel)
+				Object.assign(prefs, settleModel(prefs, llmModels, pageModel('code'))); // [WHY 2026-12-20] Code 기본 = Qwen4(#lib/llm-prefs pageModel)
 				savePrefs();
 			})
 			.catch(() => {
