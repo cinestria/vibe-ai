@@ -7,7 +7,7 @@
 #   (MXFP4 전문가 + MXFP8 투영 · 55.15GiB · 약 2분). 판을 바꿀 때: BASALT_VERSION_DIR 와 NANO_BASALT_COMMIT 를 같이 —
 #   커밋이 묶음의 release.json 과 다르면 설치기가 멈춘다.
 NANO_BASALT_REPO='https://github.com/jesdga95/basalt.git'
-NANO_BASALT_COMMIT='a4cfc94f798402d9895a55a68fdd3fafcc6ec429'   # v0.10.0
+NANO_BASALT_COMMIT='14a54d72362ff3c92d15acc19fd3054cf20bc3b6'   # v0.11.0
 NANO_HF_REPO='mistralai/NemoChonk-Nano-95B-A7B-Preview'
 NANO_HF_REV='734979ee6f2e51b194a223139ce58b00f7a6dde2'
 NANO_PACK='Mistral-5-Nano-Preview-MXFP4.basalt'

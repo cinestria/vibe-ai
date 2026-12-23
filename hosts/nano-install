@@ -36,7 +36,7 @@ cd ~; D="$(cd "$D" && pwd)"
 echo "── ① Basalt 묶음 $BASALT_VERSION_DIR"
 BD="$HOME/$BASALT_VERSION_DIR"
 [ -x "$BD/bin/basalt" ] && [ -x "$BD/.venv/bin/python" ] || { echo "❌ $BD(또는 그 .venv)가 없다 — hosts/gpu1-services-install · hosts/gpu2-llm-install 을 먼저" >&2; exit 1; }
-VER="$("$BD/bin/basalt" --version)"
+VER="$("$BD/bin/basalt" --version)"; VER="${VER%% *}"   # 0.11 부터 «v0.11.0 (커밋)» — 태그 이름만
 
 echo "── ② Basalt 소스(변환기) $VER = ${NANO_BASALT_COMMIT:0:9}"
 S="$D/basalt-src"

@@ -74,6 +74,6 @@ for pair in 8091:/health 8093:/health 8888:/healthz; do
   for _ in $(seq 60); do curl -sf -m 3 "127.0.0.1:$port$path" >/dev/null && break; sleep 1; done
   if curl -sf -m 3 "127.0.0.1:$port$path" >/dev/null; then echo "✔ :$port 응답"; else echo "❌ :$port 응답 없음" >&2; ok=0; fi
 done
-systemctl --user --no-pager list-units "$UNITS-*" | head -5
+systemctl --user --no-pager --plain --no-legend list-units "$UNITS-*"   # head 로 자르면 유닛이 많을 때 SIGPIPE(141)로 설치기가 실패한다(pipefail)
 [ "$ok" = 1 ]
 REMOTE
